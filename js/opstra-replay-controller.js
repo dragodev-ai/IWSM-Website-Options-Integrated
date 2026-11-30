@@ -1446,8 +1446,17 @@
             );
             return;
           }
+          if (!hasGenuineSubdayBars(d, s)) {
+            activeTimeframe = 1440;
+            if (el('timeframe')) el('timeframe').value = '1440';
+            host.querySelectorAll('[data-tf]').forEach(btn => {
+              const isMatch = +btn.dataset.tf === 1440;
+              btn.classList.toggle('active', isMatch);
+              btn.setAttribute('aria-pressed', String(isMatch));
+            });
+          }
           render();
-          msg('1-minute intraday bars are unavailable for ' + sym + ' in the current offline cache; start local preview server for 220-symbol 1-minute archive.');
+          msg('1-minute intraday bars are unavailable for ' + sym + ' in the offline static cache — use > 1 DAY to step across verified daily sessions, or start the local preview server for live 1-minute bars.');
           return;
         }
 
