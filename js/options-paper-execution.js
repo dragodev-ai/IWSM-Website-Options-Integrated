@@ -49,6 +49,12 @@
     return out;
   }
   function riskSpec(o){const out={};for(const k of ['stopLoss','target','trailing']){const n=o[k]??null;if(n!==null&&(!finite(n)||n<0||n>1e7||(k==='trailing'&&n===0)))throw Error('Risk levels must be non-negative prices; trailing distance must be positive.');out[k]=n;}return out;}
+  function refPrice(d,s,at){
+    const sp=d.spots.get(s.symbol+'|'+at);
+    if(finite(sp))return sp;
+    const fut=(d.byFrame.get(s.symbol+'|'+at)||[]).find(r=>r.type==='FUT'&&finite(r.close)&&r.close>0);
+    return fut?fut.close:null;
+  }
   function value(d,s,at,b){
     let realized=0,costs=0,unrealized=0,margin=0,debit=0,missing=0;
     const positions=b.positions.map(p=>{
@@ -59,7 +65,7 @@
       if(!p.closed&&active){
         if(pnl===null)missing++;else unrealized+=pnl;
         if(p.type!=='FUT'&&p.side===1){if(mark===null)missing++;else debit+=mark*remaining;}
-        else{const spot=d.spots.get(s.symbol+'|'+at);if(!finite(spot))missing++;else margin+=spot*remaining*s.settings.marginRate;}
+        else{const spot=refPrice(d,s,at);if(!finite(spot))missing++;else margin+=spot*remaining*s.settings.marginRate;}
       }
       return {
         ...p,
@@ -94,7 +100,7 @@
       const execPrice=o.entryPrice!==undefined?o.entryPrice:q.close;
       if(o.orderType==='limit'&&o.entryPrice===undefined&&(o.side===1?q.close>o.limitPrice:q.close<o.limitPrice))return;
       if(!Number.isInteger(q.lotSize)||q.lotSize<1){o.status='rejected';o.reason='Verified contract lot size unavailable.';return;}
-      const units=o.lots*q.lotSize,cost=fee(o.settings,execPrice,units),v=value(d,s,at,b),spot=d.spots.get(s.symbol+'|'+at),need=o.type!=='FUT'&&o.side===1?execPrice*units:finite(spot)?spot*units*o.settings.marginRate:null;
+      const units=o.lots*q.lotSize,cost=fee(o.settings,execPrice,units),v=value(d,s,at,b),spot=refPrice(d,s,at),need=o.type!=='FUT'&&o.side===1?execPrice*units:finite(spot)?spot*units*o.settings.marginRate:null;
       if(need===null||v.available===null||v.available<need+cost){o.status='rejected';o.reason=need===null?'Matching underlying quote unavailable for margin.':'Insufficient available paper capital.';return;}
       o.status='completed';o.fillAt=at;o.fillPrice=execPrice;
       const p={id:o.id,orderId:o.id,type:o.type,expiry:o.expiry,strike:o.strike,side:o.side,lots:o.lots,remainingLots:o.lots,unitsPerLot:q.lotSize,entry:execPrice,...(o.entryPrice!==undefined?{customEntry:true}:{}),openAt:at,entryCost:cost,costs:cost,realized:0,closed:false,closeAt:null,risk:{stopLoss:null,target:null,trailing:null},highWater:q.close,lowWater:q.close};

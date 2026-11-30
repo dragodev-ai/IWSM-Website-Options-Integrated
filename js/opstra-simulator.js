@@ -16,10 +16,10 @@
           </div>
           <div class="opstra-top-actions">
             <button type="button" class="opstra-btn-navy" id="opstra-btn-new">+ NEW SIMULATION</button>
-            <button type="button" class="opstra-btn-navy" id="opstra-btn-live-chain" title="Fetch live exchange option-chain snapshot">⚡ LIVE CHAIN</button>
-            <button type="button" class="opstra-btn-navy" id="opstra-btn-recorder" title="Historical option-chain snapshot recorder & coverage">🗄 SNAPSHOT STORE</button>
             <button type="button" class="opstra-btn-navy" id="opstra-btn-simulations">↻ SIMULATIONS</button>
             <button type="button" class="opstra-btn-navy" id="opstra-btn-liquidity">LIQUIDITY GUIDELINES</button>
+            <button type="button" class="opstra-btn-soft" id="opstra-btn-live-chain" title="Fetch live exchange option-chain snapshot">⚡ LIVE CHAIN</button>
+            <button type="button" class="opstra-btn-soft" id="opstra-btn-recorder" title="Historical option-chain snapshot recorder & coverage">🗄 SNAPSHOT STORE</button>
           </div>
         </header>
 
@@ -45,26 +45,26 @@
             <span class="opstra-helper-text" id="opstra-instrument-meta">Select Index/Stock · Loading F&amp;O contract directory…</span>
 
             <div class="opstra-badges-row" aria-label="Underlying and volatility summary">
-              <span class="opstra-badge opstra-badge-spot" title="Observed underlying cash/index price">Spot: <strong id="opstra-val-spot">—</strong></span>
-              <span class="opstra-badge opstra-badge-future" title="Observed nearest/matched futures contract price">Futures: <strong id="opstra-val-future">—</strong></span>
-              <span class="opstra-badge opstra-badge-lot" title="At-the-money strike">ATM: <strong id="opstra-val-atm">—</strong></span>
+              <span class="opstra-badge opstra-badge-spot" title="Observed underlying cash/index price">Spot Price: <strong id="opstra-val-spot">—</strong></span>
+              <span class="opstra-badge opstra-badge-future" title="Observed nearest/matched futures contract price">Futures Price: <strong id="opstra-val-future">—</strong></span>
               <span class="opstra-badge opstra-badge-lot" title="Verified contract lot size">Lot Size: <strong id="opstra-val-lot">—</strong></span>
-              <span class="opstra-badge opstra-badge-iv" title="ATM Implied Volatility (calculated via BSM/Black-76 when not exchange-supplied)">ATM IV: <strong id="opstra-val-iv">—</strong></span>
-              <span class="opstra-badge opstra-badge-vix" title="India VIX volatility index">India VIX: <strong id="opstra-val-vix">—</strong></span>
-              <button type="button" class="opstra-badge-btn" id="opstra-btn-iv-chart">NIFTY IV &amp; Skew Chart</button>
+              <span class="opstra-badge opstra-badge-iv" title="ATM Implied Volatility (calculated via BSM/Black-76 when not exchange-supplied)">IV: <strong id="opstra-val-iv">—</strong></span>
+              <button type="button" class="opstra-badge-btn" id="opstra-btn-iv-chart">NIFTY IV Chart</button>
+              <span class="opstra-badge opstra-badge-atm" title="At-the-money strike">ATM: <strong id="opstra-val-atm">—</strong></span>
+              <span class="opstra-badge opstra-badge-vix" title="India VIX volatility index">VIX: <strong id="opstra-val-vix">—</strong></span>
             </div>
           </div>
 
           <div class="opstra-dates-block">
             <div class="opstra-date-field">
-              <span class="opstra-date-top-label">Start Date (IST)</span>
+              <span class="opstra-date-top-label">Date</span>
               <input type="date" class="opstra-date-input" id="opstra-start-date" aria-label="Select Start Date">
-              <span class="opstra-helper-text">Historical / Simulation Start</span>
+              <span class="opstra-helper-text">Select Start Date</span>
             </div>
             <div class="opstra-date-field">
-              <span class="opstra-date-top-label">Pay-off Target Date</span>
+              <span class="opstra-date-top-label">Date</span>
               <input type="date" class="opstra-date-input" id="opstra-payoff-date" aria-label="Select Pay-off Date">
-              <span class="opstra-helper-text">Scenario / Expiry Date</span>
+              <span class="opstra-helper-text">Select Pay-off Date</span>
             </div>
           </div>
         </div>
@@ -116,13 +116,10 @@
           <div class="opstra-playback-bar">
             <div class="opstra-playback-group" role="group" aria-label="Step backward">
               <button type="button" class="opstra-btn-step-back" data-mins="-1440">1 DAY &lt;</button>
-              <button type="button" class="opstra-btn-step-back" data-mins="-60">60 MIN &lt;-</button>
-              <button type="button" class="opstra-btn-step-back" data-mins="-30">30 MIN &lt;-</button>
-              <button type="button" class="opstra-btn-step-back" data-mins="-16">16 MIN &lt;-</button>
-              <button type="button" class="opstra-btn-step-back" data-mins="-15">15 MIN &lt;-</button>
-              <button type="button" class="opstra-btn-step-back" data-mins="-13">13 MIN &lt;-</button>
-              <button type="button" class="opstra-btn-step-back" data-mins="-5">5 MIN &lt;-</button>
-              <button type="button" class="opstra-btn-step-back" data-mins="-1">1 MIN &lt;-</button>
+              <button type="button" class="opstra-btn-step-back" data-mins="-30">30 MIN ←</button>
+              <button type="button" class="opstra-btn-step-back" data-mins="-15">15 MIN ←</button>
+              <button type="button" class="opstra-btn-step-back" data-mins="-5">5 MIN ←</button>
+              <button type="button" class="opstra-btn-step-back" data-mins="-1">1 MIN ←</button>
             </div>
 
             <div class="opstra-playback-group opstra-playback-center" role="group" aria-label="Playback speed and transport">
@@ -159,13 +156,10 @@
             </div>
 
             <div class="opstra-playback-group" role="group" aria-label="Step forward">
-              <button type="button" class="opstra-btn-step-fwd opstra-step-terracotta" data-mins="1">-&gt; 1 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-terracotta" data-mins="5">-&gt; 5 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-slate" data-mins="13">-&gt; 13 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-slate" data-mins="15">-&gt; 15 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-slate" data-mins="16">-&gt; 16 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-mednavy" data-mins="30">-&gt; 30 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-mednavy" data-mins="60">-&gt; 60 MIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-amber" data-mins="1">→ 1 MIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-terracotta" data-mins="5">→ 5 MIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-slate" data-mins="15">→ 15 MIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-mednavy" data-mins="30">→ 30 MIN</button>
               <button type="button" class="opstra-btn-step-fwd opstra-step-darknavy" data-mins="1440">&gt; 1 DAY</button>
             </div>
           </div>
@@ -176,7 +170,7 @@
             <div class="opstra-clock-actions">
               <button type="button" class="opstra-btn-soft" id="opstra-btn-toggle-candles" aria-expanded="true">CANDLE CHART</button>
               <button type="button" class="opstra-btn-navy" id="opstra-btn-strategies">STRATEGIES</button>
-              <button type="button" class="opstra-btn-navy" id="opstra-btn-get-chain" aria-expanded="true">OPTION CHAIN</button>
+              <button type="button" class="opstra-btn-navy" id="opstra-btn-get-chain" aria-expanded="true">GET OPTION CHAIN</button>
             </div>
           </div>
         </section>
@@ -353,8 +347,8 @@
                 <input type="number" id="opstra-chain-lots" value="1" min="1" max="1000" aria-label="Lot quantity">
                 <button type="button" id="opstra-lot-plus" aria-label="Increase lots">+</button>
               </div>
-              <button type="button" id="opstra-btn-fut-sell" class="opstra-btn-fut-sell">SELL FUT</button>
-              <button type="button" id="opstra-btn-fut-buy" class="opstra-btn-fut-buy">BUY FUT</button>
+              <button type="button" id="opstra-btn-fut-sell" class="opstra-btn-fut-sell">SELL</button>
+              <button type="button" id="opstra-btn-fut-buy" class="opstra-btn-fut-buy">BUY</button>
             </div>
           </div>
 
@@ -371,27 +365,27 @@
               <thead id="opstra-chain-head">
                 <tr class="opstra-chain-group-row">
                   <td class="opstra-group-cell opstra-group-call opstra-group-side" colspan="5" role="presentation"><span class="opstra-side-dot call" aria-hidden="true"></span>CALL OPTIONS (CE)</td>
-                  <td class="opstra-group-cell opstra-group-strike" role="presentation">STRIKE</td>
+                  <td class="opstra-group-cell opstra-group-strike" role="presentation">STRIKES</td>
                   <td class="opstra-group-cell opstra-group-put opstra-group-side" colspan="5" role="presentation"><span class="opstra-side-dot put" aria-hidden="true"></span>PUT OPTIONS (PE)</td>
                 </tr>
                 <tr class="opstra-chain-cols-row">
-                  <th scope="col" class="opstra-th-call opstra-th-act">Call B/S</th>
-                  <th scope="col" class="opstra-th-call">Call OI</th>
+                  <th scope="col" class="opstra-th-call opstra-th-act">Actions</th>
+                  <th scope="col" class="opstra-th-call">CallOI</th>
                   <th scope="col" class="opstra-th-call opstra-col-detail" hidden>Call Chg OI</th>
                   <th scope="col" class="opstra-th-call opstra-col-detail" hidden>Call Vol</th>
                   <th scope="col" class="opstra-th-call opstra-col-detail" hidden>Call Bid / Ask</th>
-                  <th scope="col" class="opstra-th-call opstra-th-ltp">Call LTP</th>
-                  <th scope="col" class="opstra-th-call">Call IV</th>
-                  <th scope="col" class="opstra-th-call opstra-th-delta">Call Delta</th>
-                  <th scope="col" class="opstra-th-strike">Strike</th>
-                  <th scope="col" class="opstra-th-put opstra-th-delta">Put Delta</th>
-                  <th scope="col" class="opstra-th-put">Put IV</th>
-                  <th scope="col" class="opstra-th-put opstra-th-ltp">Put LTP</th>
+                  <th scope="col" class="opstra-th-call opstra-th-ltp">CallLTP</th>
+                  <th scope="col" class="opstra-th-call">CallIV</th>
+                  <th scope="col" class="opstra-th-call opstra-th-delta">CallDelta</th>
+                  <th scope="col" class="opstra-th-strike">Strikes</th>
+                  <th scope="col" class="opstra-th-put opstra-th-delta">PutDelta</th>
+                  <th scope="col" class="opstra-th-put">PutIV</th>
+                  <th scope="col" class="opstra-th-put opstra-th-ltp">PutLTP</th>
                   <th scope="col" class="opstra-th-put opstra-col-detail" hidden>Put Bid / Ask</th>
                   <th scope="col" class="opstra-th-put opstra-col-detail" hidden>Put Vol</th>
                   <th scope="col" class="opstra-th-put opstra-col-detail" hidden>Put Chg OI</th>
-                  <th scope="col" class="opstra-th-put">Put OI</th>
-                  <th scope="col" class="opstra-th-put opstra-th-act">Put B/S</th>
+                  <th scope="col" class="opstra-th-put">PutOI</th>
+                  <th scope="col" class="opstra-th-put opstra-th-act">Actions</th>
                 </tr>
               </thead>
               <tbody id="opstra-chain-body"></tbody>

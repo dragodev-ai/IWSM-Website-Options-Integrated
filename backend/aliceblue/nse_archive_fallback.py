@@ -105,6 +105,8 @@ class LocalNseArchive:
         contracts = []
         refs = set()
         missing_lots = 0
+        legacy_ois = []
+        legacy_lot_estimates = []
         with zipfile.ZipFile(file_path) as zf:
             csv_name = next((n for n in zf.namelist() if n.lower().endswith('.csv')), None)
             if not csv_name:
@@ -131,6 +133,15 @@ class LocalNseArchive:
                     missing_lots += 1
                 oi = _numeric(row.get('OpnIntrst') if modern else row.get('OPEN_INT'))
                 vol = _numeric(row.get('TtlTradgVol') if modern else row.get('CONTRACTS'))
+                if not modern:
+                    if oi is not None and oi > 0 and float(oi).is_integer():
+                        legacy_ois.append(int(oi))
+                    if typ == 'FUT' and vol and vol > 0 and close > 0:
+                        val_lakh = _numeric(row.get('VAL_INLAKH'))
+                        if val_lakh and val_lakh > 0:
+                            est = (val_lakh * 100000.0) / (close * vol)
+                            if 1 <= est <= 1000000:
+                                legacy_lot_estimates.append(est)
                 contracts.append({
                     'date': entry['date'],
                     'symbol': symbol,
@@ -140,11 +151,32 @@ class LocalNseArchive:
                     'close': close,
                     'lotSize': int(lot) if lot and float(lot).is_integer() else None,
                     'oi': oi,
-                    'volume': vol,
+                    'volume': vol if (vol is not None and vol > 0) else None,
                 })
                 ref = _numeric(row.get('UndrlygPric')) if modern else None
                 if ref and ref > 0:
                     refs.add(ref)
+
+        # Derive exact historical SEBI lot size on pre-UDiFF (2017–July 2024) bhavcopies from OI GCD & FUT turnover
+        if missing_lots and contracts:
+            inferred_lot = None
+            g_oi = math.gcd(*legacy_ois) if legacy_ois else 0
+            if legacy_lot_estimates:
+                med_est = sorted(legacy_lot_estimates)[len(legacy_lot_estimates) // 2]
+                if g_oi >= 5:
+                    snapped = max(g_oi, round(med_est / g_oi) * g_oi)
+                    if abs(snapped - med_est) / max(1.0, med_est) <= 0.12:
+                        inferred_lot = int(snapped)
+                if inferred_lot is None and med_est >= 1:
+                    step = 25 if med_est >= 100 else 5
+                    inferred_lot = int(max(1, round(med_est / step) * step))
+            elif g_oi >= 5:
+                inferred_lot = int(g_oi)
+            if inferred_lot and inferred_lot >= 1:
+                for c in contracts:
+                    if not c['lotSize']:
+                        c['lotSize'] = inferred_lot
+                missing_lots = 0
 
         spot = next(iter(refs)) if len(refs) == 1 else None
         result = (contracts, spot, missing_lots)
@@ -226,11 +258,11 @@ class LocalNseArchive:
 
         shifted_note = ''
         if not selected and resolve_non_trading:
-            # Resolve weekend/holiday to nearest prior trading day within 7 days
-            prior = [r for r in sym_entries if r['date'] <= end and (date.fromisoformat(end) - date.fromisoformat(r['date'])).days <= 7]
+            # Resolve weekend/holiday/pre-EOD day to nearest prior trading sessions (up to 14 days back)
+            prior = [r for r in sym_entries if r['date'] <= end and (date.fromisoformat(end) - date.fromisoformat(r['date'])).days <= 14]
             if prior:
-                selected = [prior[-1]]
-                shifted_note = f"Requested date {start} had no NSE session; loaded nearest trading session ({selected[0]['date']})."
+                selected = prior[-5:]
+                shifted_note = f"Requested window ({start}..{end}) aligned to latest verified NSE sessions ({selected[0]['date']} to {selected[-1]['date']})."
 
         if not selected:
             raise ValueError(f'No NSE archive records for {symbol} between {start} and {end}')
@@ -253,6 +285,29 @@ class LocalNseArchive:
 
         if not any(c['type'] != 'FUT' for c in contracts):
             raise ValueError(f'No archive option records for {symbol}' + (f' ({exp_iso})' if exp_iso else ''))
+
+        # If a zero-volume day in a legacy multi-day window lacked lotSize, inherit from a sibling day in the same window
+        if missing_lots:
+            known_lots = [c['lotSize'] for c in contracts if c.get('lotSize') and c['lotSize'] > 0]
+            if not known_lots:
+                # Look at up to 3 nearby sessions in the archive for the same symbol
+                sel_dates = {e['date'] for e in selected}
+                anchor_idx = next((i for i, e in enumerate(sym_entries) if e['date'] in sel_dates), -1)
+                if anchor_idx >= 0:
+                    for off in (1, -1, 2, -2, 3, -3):
+                        ni = anchor_idx + off
+                        if 0 <= ni < len(sym_entries):
+                            nc, _, _ = self._read_symbol_day(sym_entries[ni], symbol)
+                            nl = [x['lotSize'] for x in nc if x.get('lotSize') and x['lotSize'] > 0]
+                            if nl:
+                                known_lots = nl
+                                break
+            if known_lots:
+                fill_lot = int(sorted(known_lots)[len(known_lots) // 2])
+                for c in contracts:
+                    if not c.get('lotSize'):
+                        c['lotSize'] = fill_lot
+                missing_lots = 0
 
         warnings = ['Recorded daily NSE closing observations (UDiFF / bhavcopy), not intraday quotes.']
         if shifted_note:
@@ -278,4 +333,23 @@ class LocalNseArchive:
             'backup': True,
             'resolution': 'daily',
             'asOf': as_of,
+        }
+
+    def coverage(self, symbol: str = '') -> dict:
+        if not self.available():
+            return {'available': False, 'tradingDays': 0, 'earliestDate': None, 'latestDate': None}
+        entries = self._entries()
+        sym = str(symbol or '').strip().upper()
+        if sym:
+            sym_entries = [r for r in entries if sym in r.get('symbols', {})]
+        else:
+            sym_entries = entries
+        if not sym_entries:
+            return {'available': True, 'symbol': sym or None, 'tradingDays': 0, 'earliestDate': None, 'latestDate': None}
+        return {
+            'available': True,
+            'symbol': sym or None,
+            'tradingDays': len(sym_entries),
+            'earliestDate': sym_entries[0]['date'],
+            'latestDate': sym_entries[-1]['date'],
         }

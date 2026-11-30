@@ -37,7 +37,14 @@ NSE_HOME_URL = "https://www.nseindia.com/market-data/live-equity-market"
 NSE_MARKET_WATCH_API = "https://www.nseindia.com/api/NextApi/apiClient/marketWatchApi"
 NSE_GET_QUOTE_API = "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
 NSE_CM_BHAV_URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{ymd}_F_0000.csv.zip"
-ALLOWED_NSE_REDIRECT_HOSTS = {"www.nseindia.com", "nsearchives.nseindia.com"}
+ALLOWED_NSE_REDIRECT_HOSTS = {
+    "www.nseindia.com",
+    "nseindia.com",
+    "www.nseindia.in",
+    "nseindia.in",
+    "nsearchives.nseindia.com",
+    "nsearchives.nseindia.in",
+}
 
 
 async def _guard_nse_redirect(response: httpx.Response) -> None:

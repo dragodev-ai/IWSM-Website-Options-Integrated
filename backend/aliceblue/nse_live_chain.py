@@ -9,7 +9,15 @@ import httpx
 from snapshot_store import normalize_expiry_iso, iso_to_broker_expiry, solve_iv_and_greeks
 
 IST = timezone(timedelta(hours=5, minutes=30))
-ALLOWED_NSE_REDIRECT_HOSTS = {"www.nseindia.com", "nsearchives.nseindia.com"}
+NSE_BASE = "https://www.nseindia.in"
+ALLOWED_NSE_REDIRECT_HOSTS = {
+    "www.nseindia.com",
+    "nseindia.com",
+    "www.nseindia.in",
+    "nseindia.in",
+    "nsearchives.nseindia.com",
+    "nsearchives.nseindia.in",
+}
 
 
 async def _guard_nse_redirect(response: httpx.Response) -> None:
@@ -113,7 +121,7 @@ class NseLiveOptionChain:
                 ),
                 "Accept": "application/json, text/plain, */*",
                 "Accept-Language": "en-US,en;q=0.9",
-                "Referer": "https://www.nseindia.com/option-chain",
+                "Referer": f"{NSE_BASE}/option-chain",
             },
         )
 
@@ -129,7 +137,7 @@ class NseLiveOptionChain:
             if not force and self._warmed_at and (now - self._warmed_at) < 240.0:
                 return
             await self.http.get(
-                "https://www.nseindia.com/option-chain",
+                f"{NSE_BASE}/option-chain",
                 headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
             )
             self._warmed_at = time.monotonic()
@@ -151,7 +159,7 @@ class NseLiveOptionChain:
         if hit and (now - hit[0]) < 60.0:
             return list(hit[1])
         qsym = urllib.parse.quote(sym, safe="")
-        data = await self._get_json(f"https://www.nseindia.com/api/option-chain-contract-info?symbol={qsym}")
+        data = await self._get_json(f"{NSE_BASE}/api/option-chain-contract-info?symbol={qsym}")
         raw_exps = data.get("expiryDates") or []
         iso_list = []
         for raw in raw_exps:
@@ -182,7 +190,7 @@ class NseLiveOptionChain:
         opt_type = "Indices" if sym in NSE_INDEX_SYMBOLS else "Equity"
         qsym = urllib.parse.quote(sym, safe="")
         qexp = urllib.parse.quote(nse_exp, safe="")
-        url = f"https://www.nseindia.com/api/option-chain-v3?type={opt_type}&symbol={qsym}&expiry={qexp}"
+        url = f"{NSE_BASE}/api/option-chain-v3?type={opt_type}&symbol={qsym}&expiry={qexp}"
         payload = await self._get_json(url)
         records = payload.get("records") or {}
         rows = records.get("data") or []
@@ -235,7 +243,7 @@ class NseLiveOptionChain:
                     "ltp": float(ltp),
                     "bid": float(bid) if bid is not None else None,
                     "ask": float(ask) if ask is not None else None,
-                    "volume": int(vol * unit_lot) if isinstance(vol, (int, float)) and vol >= 0 else None,
+                    "volume": int(vol * unit_lot) if isinstance(vol, (int, float)) and vol > 0 else None,
                     "oi": int(oi_lots * unit_lot) if isinstance(oi_lots, (int, float)) and oi_lots >= 0 else None,
                     "oiChange": int(chg_oi_lots * unit_lot) if isinstance(chg_oi_lots, (int, float)) else None,
                     "iv": round(float(nse_iv), 2) if isinstance(nse_iv, (int, float)) and nse_iv > 0 else iv_val,
@@ -304,7 +312,7 @@ class NseLiveOptionChain:
         qsym = urllib.parse.quote(sym, safe="")
         qexp = urllib.parse.quote(nse_exp, safe="")
         payload = await self._get_json(
-            f"https://www.nseindia.com/api/option-chain-v3?type={opt_type}&symbol={qsym}&expiry={qexp}"
+            f"{NSE_BASE}/api/option-chain-v3?type={opt_type}&symbol={qsym}&expiry={qexp}"
         )
         records = payload.get("records") or {}
         rows = records.get("data") or []
@@ -350,7 +358,7 @@ class NseLiveOptionChain:
             async with sem:
                 try:
                     q_ident = urllib.parse.quote(ident, safe="")
-                    ch = await self._get_json(f"https://www.nseindia.com/api/chart-databyindex?index={q_ident}")
+                    ch = await self._get_json(f"{NSE_BASE}/api/chart-databyindex?index={q_ident}")
                     return _bucket_nse_ist_minutes(ch.get("grapthData") or [], start, end, skip_preopen=False)
                 except Exception:
                     return {}
@@ -362,18 +370,22 @@ class NseLiveOptionChain:
                         q = urllib.parse.urlencode(
                             {"functionName": "getIndexChart", "index": NSE_INDEX_CHART_NAMES[sym], "flag": "1D"}
                         )
-                        d = await self._get_json(f"https://www.nseindia.com/api/NextApi/apiClient/indexTrackerApi?{q}")
+                        d = await self._get_json(f"{NSE_BASE}/api/NextApi/apiClient/indexTrackerApi?{q}")
                         pts = (d.get("data") or {}).get("grapthData") if isinstance(d.get("data"), dict) else []
                         return _bucket_nse_ist_minutes(pts or [], start, end, skip_preopen=True)
                     for suffix in ("EQN", "BE"):
                         q = urllib.parse.urlencode(
                             {"functionName": "getSymbolgraphData", "identifier": f"{sym}{suffix}", "flag": "1D"}
                         )
-                        d = await self._get_json(f"https://www.nseindia.com/api/NextApi/apiClient/marketWatchApi?{q}")
-                        pts = d.get("grapthData") or []
+                        d = await self._get_json(f"{NSE_BASE}/api/NextApi/apiClient/marketWatchApi?{q}")
+                        pts = d.get("grapthData") or (d.get("data") or {}).get("grapthData") or []
                         mapped = _bucket_nse_ist_minutes(pts, start, end, skip_preopen=True)
                         if mapped:
                             return mapped
+                        ch_eq = await self._get_json(f"{NSE_BASE}/api/chart-databyindex?index={urllib.parse.quote(sym + suffix, safe='')}")
+                        mapped_eq = _bucket_nse_ist_minutes(ch_eq.get("grapthData") or [], start, end, skip_preopen=True)
+                        if mapped_eq:
+                            return mapped_eq
                 except Exception:
                     pass
                 return {}
@@ -382,7 +394,7 @@ class NseLiveOptionChain:
             async with sem:
                 try:
                     q = urllib.parse.urlencode({"functionName": "getIndexChart", "index": "INDIA VIX", "flag": "1D"})
-                    d = await self._get_json(f"https://www.nseindia.com/api/NextApi/apiClient/indexTrackerApi?{q}")
+                    d = await self._get_json(f"{NSE_BASE}/api/NextApi/apiClient/indexTrackerApi?{q}")
                     pts = (d.get("data") or {}).get("grapthData") if isinstance(d.get("data"), dict) else []
                     return _bucket_nse_ist_minutes(pts or [], start, end, skip_preopen=True)
                 except Exception:
@@ -433,7 +445,7 @@ class NseLiveOptionChain:
                 chg_oi_lots = leg_meta.get("changeinOpenInterest")
                 oi_chg = int(chg_oi_lots * unit_lot) if isinstance(chg_oi_lots, (int, float)) else None
                 vol_lots = leg_meta.get("totalTradedVolume")
-                vol_units = int(vol_lots * unit_lot) if isinstance(vol_lots, (int, float)) and vol_lots >= 0 else None
+                vol_units = int(vol_lots * unit_lot) if isinstance(vol_lots, (int, float)) and vol_lots > 0 else None
                 bid_live = (
                     float(leg_meta["buyPrice1"])
                     if isinstance(leg_meta.get("buyPrice1"), (int, float)) and leg_meta["buyPrice1"] > 0

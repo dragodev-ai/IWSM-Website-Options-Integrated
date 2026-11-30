@@ -86,6 +86,22 @@
         return day + months[Number(m) - 1] + y.slice(2);
       }
 
+      function isoToOpstraExpiry(iso) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return iso || '';
+        const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+        const [y, m, day] = iso.split('-');
+        return day + months[Number(m) - 1] + y;
+      }
+
+      function formatOpstraClock(cursorStr) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})$/.exec(String(cursorStr || ''));
+        if (!m) return String(cursorStr || '').replace('T', ' ') + ' IST';
+        const dObj = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        return days[dObj.getUTCDay()] + ' ' + m[3] + '-' + months[+m[2] - 1] + '-' + m[1] + ' ' + m[4];
+      }
+
       function brokerCodeToIso(code) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(code || '')) return code;
         const m = /^(\d{2})([A-Z]{3})(\d{2,4})$/i.exec(String(code || '').trim());
@@ -707,7 +723,13 @@
               try {
                 const r = await fetch(u);
                 if (r.ok) {
-                  staticReplayCache.set(cacheKey, await r.json());
+                  const candidate = await r.json();
+                  const cRows = candidate?.dataset?.contracts || [];
+                  const uniqueTs = new Set(cRows.map(c => c.timestamp || c.date).filter(Boolean));
+                  if (!isSnap && (candidate?.dataset?.metadata?.singleSnapshot || uniqueTs.size < 2)) {
+                    continue;
+                  }
+                  staticReplayCache.set(cacheKey, candidate);
                   break;
                 }
               } catch {}
@@ -1007,9 +1029,13 @@
         const open = P.valuation(d, s).positions.filter(p => !p.closed && p.enabled !== false);
         const first = open.map(p => p.expiry).sort()[0];
         if (first && (!payoffDate || payoffDate < s.cursor.slice(0, 10) || payoffDate > first)) payoffDate = first;
+        const cashSpot = d.spots.get(s.symbol + '|' + s.cursor);
+        const fut = currentFuture();
+        const effBasis = basis === 'spot' && (!Number.isFinite(cashSpot) || cashSpot <= 0) && fut ? 'future' : basis;
+        const effExpiry = effBasis === 'future' && fut ? fut.expiry : viewExpiry;
         return A.analyze(d, s, {
-          basis,
-          expiry: viewExpiry,
+          basis: effBasis,
+          expiry: effExpiry,
           atmIv: atmIvPct,
           ...(first && payoffDate ? { payoffDate } : {}),
         });
@@ -1774,16 +1800,16 @@
         renderExpirySelectOnly();
 
         // Market info badges
-        el('val-spot').textContent = Number.isFinite(spot) ? numFixed(spot, 2) : 'Unavailable';
+        el('val-spot').textContent = Number.isFinite(spot) ? numFixed(spot, 2) : (Number.isFinite(future?.close) ? numFixed(future.close, 2) + ' (Fut)' : 'Unavailable');
         el('val-future').textContent = el('chain-fut-price').textContent = Number.isFinite(future?.close) ? numFixed(future.close, 2) : 'Unavailable';
         el('chain-fut-price').title = future ? 'Futures expiry ' + future.expiry : 'No futures contract quote at this timestamp';
         el('val-atm').textContent = atmInfo.atmStrike !== null ? num(atmInfo.atmStrike, 0) : '—';
         el('val-lot').textContent = lotVal ? num(lotVal, 0) : '—';
-        el('val-iv').textContent = Number.isFinite(atmInfo.atmIvPct) ? numFixed(atmInfo.atmIvPct, 2) + '% (' + atmInfo.source + ')' : '—';
+        el('val-iv').textContent = Number.isFinite(atmInfo.atmIvPct) ? numFixed(atmInfo.atmIvPct, 2) : '—';
         const vixVal = d.vix?.get(s.symbol + '|' + s.cursor) ?? d.metadata?.indiaVix ?? null;
         el('val-vix').textContent = Number.isFinite(vixVal) ? numFixed(vixVal, 2) : '—';
-        el('btn-iv-chart').textContent = s.symbol + ' IV & Skew';
-        el('chart-title').textContent = s.symbol + (viewExpiry ? ' · ' + viewExpiry : '');
+        el('btn-iv-chart').textContent = s.symbol + ' IV Chart';
+        el('chart-title').textContent = s.symbol + (viewExpiry ? ' · ' + isoToOpstraExpiry(viewExpiry) : '');
 
         // Dates & clock
         el('start-date').value = s.start;
@@ -1796,7 +1822,7 @@
         el('last-updated').textContent = 'As of: ' + capturedAt;
         updateMarketBadges();
 
-        el('chain-title').textContent = (activeExpDetail ? activeExpDetail.code + ' (' + viewExpiry + ')' : viewExpiry) + ' · Option Chain';
+        el('chain-title').textContent = (viewExpiry ? isoToOpstraExpiry(viewExpiry) : s.symbol) + ' - Option Chain';
         const syncMetaEl = el('chain-sync-meta');
         if (syncMetaEl) {
           syncMetaEl.textContent =
@@ -1804,13 +1830,13 @@
             ' Spot ' +
             (Number.isFinite(spot) ? numFixed(spot, 2) : '—') +
             ' · Exp ' +
-            isoToBrokerCode(viewExpiry) +
+            isoToOpstraExpiry(viewExpiry) +
             ' · ' +
-            s.cursor.replace('T', ' ') +
-            ' IST · TF ' +
+            formatOpstraClock(s.cursor) +
+            ' · TF ' +
             (d.kind === 'daily' ? '1D' : activeTimeframe + 'm');
         }
-        el('sim-clock').textContent = s.cursor.replace('T', ' ') + ' IST';
+        el('sim-clock').textContent = formatOpstraClock(s.cursor);
         el('replay-date').value = s.cursor.slice(0, 10);
         el('replay-date').min = s.start;
         el('replay-date').max = s.end;
@@ -2001,14 +2027,19 @@
 
         function actionCell(q, sideType) {
           const sideCls = sideType === 'CE' ? 'opstra-td-call' : 'opstra-td-put';
-          if (!q) return '<td class="opstra-td-act ' + sideCls + '">—</td>';
+          if (!q || !(q.close > 0)) {
+            return '<td class="opstra-td-act ' + sideCls + '"><span class="opstra-btn-buysell is-disabled" aria-disabled="true">BUY/SELL</span></td>';
+          }
           const idx = chainRows.indexOf(q);
           const dis = q.volume === 0 ? 'disabled title="Zero recorded volume at this timestamp"' : '';
           return (
             '<td class="opstra-td-act ' + sideCls + '">' +
+            '<div class="opstra-buysell-wrap">' +
+            '<button type="button" class="opstra-btn-buysell" data-quote="' + idx + '" data-side="1" ' + dis + ' title="Buy / Sell ' + q.strike + ' ' + sideType + ' @ ₹' + numFixed(q.close, 2) + '" aria-label="Buy or Sell ' + q.strike + ' ' + sideType + '">BUY/SELL</button>' +
             '<div class="opstra-bs-group">' +
             '<button type="button" class="opstra-btn-bs opstra-btn-b" data-quote="' + idx + '" data-side="1" ' + dis + ' title="Buy ' + q.strike + ' ' + sideType + '" aria-label="Buy ' + q.strike + ' ' + sideType + '">B</button>' +
             '<button type="button" class="opstra-btn-bs opstra-btn-s" data-quote="' + idx + '" data-side="-1" ' + dis + ' title="Sell ' + q.strike + ' ' + sideType + '" aria-label="Sell ' + q.strike + ' ' + sideType + '">S</button>' +
+            '</div>' +
             '</div>' +
             '</td>'
           );
@@ -2029,32 +2060,32 @@
                 const putOiPct = pe && Number.isFinite(pe.oi) ? Math.min(100, Math.round((pe.oi / maxPutOi) * 100)) : 0;
                 const rowCls = [isAtm ? 'opstra-row-atm' : '', posBadges ? 'opstra-row-selected' : ''].filter(Boolean).join(' ');
 
-                const ceBidAsk = ce && (Number.isFinite(ce.bid) || Number.isFinite(ce.ask)) ? numFixed(ce.bid, 2) + ' / ' + numFixed(ce.ask, 2) : '—';
-                const peBidAsk = pe && (Number.isFinite(pe.bid) || Number.isFinite(pe.ask)) ? numFixed(pe.bid, 2) + ' / ' + numFixed(pe.ask, 2) : '—';
-                const ceDeltaTxt = gCe.g ? (gCe.g.delta > 0 ? '+' : '') + numFixed(gCe.g.delta, 2) : '—';
-                const peDeltaTxt = gPe.g ? (gPe.g.delta > 0 ? '+' : '') + numFixed(gPe.g.delta, 2) : '—';
+                const ceBidAsk = ce && (Number.isFinite(ce.bid) || Number.isFinite(ce.ask)) ? numFixed(ce.bid, 2) + ' / ' + numFixed(ce.ask, 2) : '-';
+                const peBidAsk = pe && (Number.isFinite(pe.bid) || Number.isFinite(pe.ask)) ? numFixed(pe.bid, 2) + ' / ' + numFixed(pe.ask, 2) : '-';
+                const ceDeltaTxt = gCe.g ? numFixed(gCe.g.delta, 2) + ' Δ' : '-';
+                const peDeltaTxt = gPe.g ? numFixed(gPe.g.delta, 2) + ' Δ' : '-';
 
                 return (
                   '<tr' + (rowCls ? ' class="' + rowCls + '"' : '') + '>' +
                   actionCell(ce, 'CE') +
-                  '<td class="opstra-td-call opstra-td-oi' + callItm + '"><div class="opstra-oi-cell"><span class="opstra-oi-bar call" style="width:' + callOiPct + '%"></span><span>' + (ce && Number.isFinite(ce.oi) ? num(ce.oi, 0) : '—') + '</span></div></td>' +
-                  (showDetailCols ? '<td class="opstra-td-call' + callItm + '">' + (ce && Number.isFinite(ce.oiChange) ? (ce.oiChange > 0 ? '+' : '') + num(ce.oiChange, 0) : '—') + '</td>' : '') +
-                  (showDetailCols ? '<td class="opstra-td-call' + callItm + '">' + (ce && Number.isFinite(ce.volume) ? num(ce.volume, 0) : '—') + '</td>' : '') +
+                  '<td class="opstra-td-call opstra-td-oi' + callItm + '"><div class="opstra-oi-cell"><span class="opstra-oi-bar call" style="width:' + callOiPct + '%"></span><span>' + (ce && Number.isFinite(ce.oi) ? num(ce.oi, 0) : '-') + '</span></div></td>' +
+                  (showDetailCols ? '<td class="opstra-td-call' + callItm + '">' + (ce && Number.isFinite(ce.oiChange) ? (ce.oiChange > 0 ? '+' : '') + num(ce.oiChange, 0) : '-') + '</td>' : '') +
+                  (showDetailCols ? '<td class="opstra-td-call' + callItm + '">' + (ce && Number.isFinite(ce.volume) ? num(ce.volume, 0) : '-') + '</td>' : '') +
                   (showDetailCols ? '<td class="opstra-td-call' + callItm + '">' + ceBidAsk + '</td>' : '') +
-                  '<td class="opstra-td-call opstra-td-ltp opstra-td-call-ltp' + callItm + '">' + (ce ? numFixed(ce.close, 2) : '—') + '</td>' +
-                  '<td class="opstra-td-call opstra-td-iv' + callItm + '">' + (gCe.iv === null ? '—' : numFixed(gCe.iv * 100, 1) + '%') + '</td>' +
+                  '<td class="opstra-td-call opstra-td-ltp opstra-td-call-ltp' + callItm + '">' + (ce ? numFixed(ce.close, 2) : '-') + '</td>' +
+                  '<td class="opstra-td-call opstra-td-iv' + callItm + '">' + (gCe.iv === null ? '-' : numFixed(gCe.iv * 100, 2)) + '</td>' +
                   '<td class="opstra-td-call opstra-td-delta' + callItm + '">' + ceDeltaTxt + '</td>' +
                   '<td class="opstra-td-strike"><strong>' + num(k, 0) + '</strong>' +
                   (isAtm ? '<span class="opstra-strike-tag atm">ATM</span>' : '') +
                   (posBadges ? '<span class="opstra-strike-tag pos">' + esc(posBadges.join(' ')) + '</span>' : '') +
                   '</td>' +
                   '<td class="opstra-td-put opstra-td-delta' + putItm + '">' + peDeltaTxt + '</td>' +
-                  '<td class="opstra-td-put opstra-td-iv' + putItm + '">' + (gPe.iv === null ? '—' : numFixed(gPe.iv * 100, 1) + '%') + '</td>' +
-                  '<td class="opstra-td-put opstra-td-ltp opstra-td-put-ltp' + putItm + '">' + (pe ? numFixed(pe.close, 2) : '—') + '</td>' +
+                  '<td class="opstra-td-put opstra-td-iv' + putItm + '">' + (gPe.iv === null ? '-' : numFixed(gPe.iv * 100, 2)) + '</td>' +
+                  '<td class="opstra-td-put opstra-td-ltp opstra-td-put-ltp' + putItm + '">' + (pe ? numFixed(pe.close, 2) : '-') + '</td>' +
                   (showDetailCols ? '<td class="opstra-td-put' + putItm + '">' + peBidAsk + '</td>' : '') +
-                  (showDetailCols ? '<td class="opstra-td-put' + putItm + '">' + (pe && Number.isFinite(pe.volume) ? num(pe.volume, 0) : '—') + '</td>' : '') +
-                  (showDetailCols ? '<td class="opstra-td-put' + putItm + '">' + (pe && Number.isFinite(pe.oiChange) ? (pe.oiChange > 0 ? '+' : '') + num(pe.oiChange, 0) : '—') + '</td>' : '') +
-                  '<td class="opstra-td-put opstra-td-oi' + putItm + '"><div class="opstra-oi-cell"><span class="opstra-oi-bar put" style="width:' + putOiPct + '%"></span><span>' + (pe && Number.isFinite(pe.oi) ? num(pe.oi, 0) : '—') + '</span></div></td>' +
+                  (showDetailCols ? '<td class="opstra-td-put' + putItm + '">' + (pe && Number.isFinite(pe.volume) ? num(pe.volume, 0) : '-') + '</td>' : '') +
+                  (showDetailCols ? '<td class="opstra-td-put' + putItm + '">' + (pe && Number.isFinite(pe.oiChange) ? (pe.oiChange > 0 ? '+' : '') + num(pe.oiChange, 0) : '-') + '</td>' : '') +
+                  '<td class="opstra-td-put opstra-td-oi' + putItm + '"><div class="opstra-oi-cell"><span class="opstra-oi-bar put" style="width:' + putOiPct + '%"></span><span>' + (pe && Number.isFinite(pe.oi) ? num(pe.oi, 0) : '-') + '</span></div></td>' +
                   actionCell(pe, 'PE') +
                   '</tr>'
                 );
@@ -3388,8 +3419,13 @@
           }
           if (choice.exchange === 'nse_fo') {
             try {
-              const win = resolveArchiveWindow(choice.symbol, start, end);
-              await loadRecorded(choice.symbol, win.start, win.end);
+              const win = resolveArchiveWindow(choice.symbol, isDifferentSymbol ? '' : start, isDifferentSymbol ? '' : end);
+              try {
+                await loadRecorded(choice.symbol, win.start, win.end);
+              } catch {
+                const latestWin = resolveArchiveWindow(choice.symbol);
+                await loadRecorded(choice.symbol, latestWin.start, latestWin.end);
+              }
               msg('Loaded verified ' + choice.symbol + ' option chain (' + s.cursor.slice(0, 10) + ').');
               return;
             } catch {}

@@ -56,22 +56,24 @@
 }
 
 .opstra-btn-navy {
-  background: #345a7c !important;
+  background: #607d8b !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 3px !important;
   font-size: 11.5px !important;
   font-weight: 600 !important;
-  padding: 6px 14px !important;
+  padding: 7px 14px !important;
   cursor: pointer;
   display: inline-flex !important;
   align-items: center;
   gap: 6px;
-  transition: background 0.15s ease;
+  letter-spacing: 0.3px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  transition: background 0.15s ease, transform 0.12s ease;
 }
 
 .opstra-btn-navy:hover {
-  background: #274561 !important;
+  background: #4e6976 !important;
 }
 
 /* Instrument & Date Strip */
@@ -128,43 +130,50 @@
 }
 
 .opstra-badge-spot {
-  background: #d4edda;
-  border: 1px solid #c3e6cb;
-  color: #155724;
+  background: #e1f5e6;
+  border: 1px solid #c8e6cf;
+  color: #1c4d2b;
 }
 
 .opstra-badge-future {
-  background: #fce8e6;
-  border: 1px solid #fadbd8;
-  color: #c0392b;
+  background: #fef9d6;
+  border: 1px solid #f4ebb1;
+  color: #4a3f12;
 }
 
 .opstra-badge-lot {
-  background: #e9ecef;
-  border: 1px solid #dee2e6;
-  color: #495057;
+  background: #fef9d6;
+  border: 1px solid #f4ebb1;
+  color: #4a3f12;
 }
 
 .opstra-badge-iv {
-  background: #fff3cd;
-  border: 1px solid #ffeeba;
-  color: #856404;
+  background: #fef9d6;
+  border: 1px solid #f4ebb1;
+  color: #4a3f12;
+}
+
+.opstra-badge-atm {
+  background: #eef2f6;
+  border: 1px solid #d5dee7;
+  color: #334155;
 }
 
 .opstra-badge-btn {
-  background: #2a3b4c !important;
-  color: #ffffff !important;
-  border: none !important;
+  background: #e8f4f8 !important;
+  color: #1f3b4d !important;
+  border: 1px solid #cfe3ec !important;
   border-radius: 3px !important;
   padding: 4px 10px !important;
   font-size: 11.5px !important;
-  font-weight: 500 !important;
+  font-weight: 600 !important;
+  text-decoration: underline !important;
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .opstra-badge-btn:hover {
-  opacity: 0.9;
+  background: #d5eaf2 !important;
 }
 
 .opstra-dates-block {
@@ -341,20 +350,24 @@
   opacity: 0.9;
 }
 
+.opstra-step-amber {
+  background: #c88a32 !important;
+}
+
 .opstra-step-terracotta {
-  background: #b35d38 !important;
+  background: #9b7265 !important;
 }
 
 .opstra-step-slate {
-  background: #54829e !important;
+  background: #7297af !important;
 }
 
 .opstra-step-mednavy {
-  background: #2c5777 !important;
+  background: #52788e !important;
 }
 
 .opstra-step-darknavy {
-  background: #1b3b54 !important;
+  background: #3c586b !important;
 }
 
 .opstra-clock-row {
@@ -1150,7 +1163,18 @@ html[data-theme=dark] #options-simulator {
 #options-simulator .opstra-fields :is(input,select){width:100%!important;min-height:36px!important}
 #options-simulator .opstra-fields input[type=checkbox]{width:22px!important;height:22px;min-height:0!important}
 #options-simulator .opstra-metrics-table tr:first-child td:first-child::after,#options-simulator .opstra-metrics-table tr:nth-child(2) td:first-child::after{content:' (gross)';font-size:10px;color:var(--muted)}
-#options-simulator .opstra-btn-step-fwd,#options-simulator .opstra-btn-play,#options-simulator .opstra-btn-navy{background:var(--action)!important;color:var(--accent-ink)!important;border-color:var(--action-border)!important}
+#options-simulator .opstra-btn-play{background:var(--action)!important;color:var(--accent-ink)!important;border-color:var(--action-border)!important}
+#options-simulator .opstra-btn-navy{background:#607d8b!important;color:#ffffff!important;border-color:#536e7b!important}
+#options-simulator .opstra-btn-navy:hover{background:#4f6a77!important;border-color:#445c67!important}
+html[data-theme=dark] #options-simulator .opstra-btn-navy{background:#3e6073!important;color:#f8fafc!important;border-color:#547b91!important}
+html[data-theme=dark] #options-simulator .opstra-btn-navy:hover{background:#4d748a!important}
+#options-simulator .opstra-btn-step-fwd{color:#ffffff!important;border-color:transparent!important}
+#options-simulator .opstra-btn-step-fwd.opstra-step-amber{background:#c88a32!important}
+#options-simulator .opstra-btn-step-fwd.opstra-step-terracotta{background:#a6745b!important}
+#options-simulator .opstra-btn-step-fwd.opstra-step-slate{background:#7a9bb0!important}
+#options-simulator .opstra-btn-step-fwd.opstra-step-mednavy{background:#527287!important}
+#options-simulator .opstra-btn-step-fwd.opstra-step-darknavy{background:#3c586b!important}
+#options-simulator .opstra-btn-step-fwd:hover:not(:disabled){filter:brightness(1.08)}
 #options-simulator .opstra-btn-step-back{color:var(--control-soft-ink)!important}
 @media(max-width:900px){#options-simulator .opstra-middle-section{grid-template-columns:minmax(0,1fr)}#options-simulator .opstra-playback-bar{justify-content:flex-start;gap:12px;flex-wrap:wrap}#options-simulator .opstra-meta-strip{flex-wrap:wrap;gap:18px}#options-simulator .opstra-dates-block{flex-wrap:wrap}#options-simulator .opstra-clock-row{display:flex;justify-content:space-between}}
 @media(max-width:600px){#options-simulator{padding:12px 8px}#options-simulator :is(button,input:not([type=checkbox]),select){min-height:44px!important;font-size:14px!important}#options-simulator .opstra-top-header{align-items:flex-start;gap:14px;flex-direction:column}#options-simulator .opstra-top-actions{display:flex;width:100%}#options-simulator .opstra-playback-group{max-width:100%;overflow-x:auto;gap:8px;padding:3px 0}#options-simulator .opstra-playback-group button{flex-shrink:0}#options-simulator .opstra-chart-container{padding:8px 0}#options-simulator .opstra-payoff-tabs-row{flex-wrap:wrap;gap:12px}#options-simulator .opstra-fields{grid-template-columns:minmax(0,1fr)}#options-simulator .opstra-dialog-body{padding:14px}#options-simulator .opstra-chain-table{min-width:880px}#options-simulator .opstra-badges-row{flex-wrap:wrap}#options-simulator .opstra-dates-block{gap:14px;max-width:100%}#options-simulator .opstra-sim-clock{font-size:14px}}
@@ -1472,11 +1496,93 @@ html[data-theme=dark] #options-simulator .opstra-badge-vix {
 }
 #options-simulator .opstra-td-act {
   text-align: center;
+  min-width: 92px;
+}
+#options-simulator .opstra-buysell-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+#options-simulator .opstra-btn-buysell {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  background: #f8b4b8 !important;
+  color: #3d181c !important;
+  border: 1px solid #f09ba1 !important;
+  border-radius: 3px !important;
+  padding: 4px 10px !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.35px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+#options-simulator .opstra-btn-buysell:hover:not(:disabled) {
+  background: #f3959c !important;
+}
+#options-simulator .opstra-btn-buysell.is-disabled,
+#options-simulator .opstra-btn-buysell:disabled {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: #b4bcc4 !important;
+  cursor: default;
+  font-weight: 600 !important;
+}
+html[data-theme=dark] #options-simulator .opstra-btn-buysell {
+  background: rgba(244, 114, 130, 0.28) !important;
+  color: #fecdd3 !important;
+  border-color: rgba(244, 114, 130, 0.5) !important;
+}
+html[data-theme=dark] #options-simulator .opstra-btn-buysell.is-disabled {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: #4b5e73 !important;
 }
 #options-simulator .opstra-bs-group {
-  display: inline-flex;
-  gap: 4px;
+  display: none;
+  gap: 3px;
   justify-content: center;
+}
+#options-simulator tr:hover .opstra-buysell-wrap .opstra-btn-buysell:not(.is-disabled),
+#options-simulator .opstra-buysell-wrap:focus-within .opstra-btn-buysell:not(.is-disabled) {
+  display: none !important;
+}
+#options-simulator tr:hover .opstra-buysell-wrap .opstra-bs-group,
+#options-simulator .opstra-buysell-wrap:focus-within .opstra-bs-group {
+  display: inline-flex;
+}
+#options-simulator .opstra-btn-fut-sell {
+  background: #f8b4b8 !important;
+  color: #4a151b !important;
+  border: 1px solid #f09ba1 !important;
+  padding: 5px 16px !important;
+  font-weight: 700 !important;
+}
+#options-simulator .opstra-btn-fut-buy {
+  background: #b9ebc2 !important;
+  color: #144323 !important;
+  border: 1px solid #96dca4 !important;
+  padding: 5px 16px !important;
+  font-weight: 700 !important;
+}
+html[data-theme=dark] #options-simulator .opstra-badge-btn {
+  background: rgba(56, 189, 248, 0.16) !important;
+  color: #bae6fd !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+html[data-theme=dark] #options-simulator .opstra-btn-fut-sell {
+  background: rgba(239, 68, 68, 0.25) !important;
+  color: #fecaca !important;
+  border-color: rgba(248, 113, 113, 0.45) !important;
+}
+html[data-theme=dark] #options-simulator .opstra-btn-fut-buy {
+  background: rgba(34, 197, 94, 0.25) !important;
+  color: #bbf7d0 !important;
+  border-color: rgba(74, 222, 128, 0.45) !important;
 }
 #options-simulator .opstra-btn-bs {
   padding: 3px 7px !important;

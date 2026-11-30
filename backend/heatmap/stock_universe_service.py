@@ -73,7 +73,14 @@ UNIVERSE_ALIASES.update(
 )
 
 ARCHIVE_CSV_BASE = "https://nsearchives.nseindia.com/content/indices/"
-ALLOWED_NSE_REDIRECT_HOSTS = {"www.nseindia.com", "nsearchives.nseindia.com"}
+ALLOWED_NSE_REDIRECT_HOSTS = {
+    "www.nseindia.com",
+    "nseindia.com",
+    "www.nseindia.in",
+    "nseindia.in",
+    "nsearchives.nseindia.com",
+    "nsearchives.nseindia.in",
+}
 
 
 async def _guard_nse_redirect(response: httpx.Response) -> None:

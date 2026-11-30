@@ -361,32 +361,49 @@ class Broker:
 
 
 async def exchange_direct_api_key(broker: Broker, user_id: str, api_key: str) -> str:
-    """Official Alice Blue Direct API Key two-step handshake (getEncKey -> getUserSID)."""
+    """Official Alice Blue Direct API Key two-step handshake (getAPIEncpkey -> getUserSID)."""
     uid = str(user_id or '').strip().upper()
     key = str(api_key or '').strip()
     if not re.fullmatch(r'[A-Za-z0-9_-]{2,40}', uid) or len(key) < 16:
         raise HTTPException(422, 'Provide a valid Alice Blue Client ID and API Key')
 
+    async def _post_auth(ep: str, payload: dict) -> dict:
+        if getattr(broker, '_has_mock_transport', False):
+            return await broker.post(ep, payload, allow_not_ok=True)
+        base = 'https://ant.aliceblueonline.com' if ep.startswith('/rest/') else BASE
+        async with httpx.AsyncClient(base_url=base, timeout=httpx.Timeout(18), follow_redirects=False) as auth_http:
+            r = await auth_http.post(ep, json=payload)
+            if not r.is_success:
+                raise HTTPException(502, 'Broker auth request failed')
+            j = r.json()
+            return j if isinstance(j, dict) else {}
+
     enc_key = None
-    for ep in ('/open-api/od/v1/kani/getEncKey', '/rest/AliceBlueAPIService/api/customer/getAPIEncpkey'):
+    last_emsg = ''
+    for ep in ('/rest/AliceBlueAPIService/api/customer/getAPIEncpkey', '/open-api/od/v1/kani/getEncKey'):
         try:
-            res = await broker.post(ep, {'userId': uid}, allow_not_ok=True)
+            res = await _post_auth(ep, {'userId': uid})
             cand = res.get('encKey') or (res.get('result') if isinstance(res.get('result'), str) else None)
             if isinstance(cand, str) and cand.strip():
                 enc_key = cand.strip()
                 break
+            if res.get('emsg'):
+                last_emsg = str(res['emsg']).strip()
         except HTTPException as exc:
             if exc.status_code == 503:
                 raise
             continue
+        except Exception:
+            continue
     if not enc_key:
-        raise HTTPException(401, 'Alice Blue did not issue an encryption key for this Client ID. Verify Client ID and API Key activation in ANT Web.')
+        hint = f' ({last_emsg})' if last_emsg else ''
+        raise HTTPException(401, f'Alice Blue did not issue an encryption key for this Client ID{hint}. Generate a Customer API Key in ANT Web -> Apps -> API Key, or connect via Alice Blue SSO.')
 
     user_data = hashlib.sha256((uid + key + enc_key).encode('utf-8')).hexdigest()
     session_id = None
-    for ep in ('/open-api/od/v1/kani/getUserSID', '/rest/AliceBlueAPIService/api/customer/getUserSID'):
+    for ep in ('/rest/AliceBlueAPIService/api/customer/getUserSID', '/open-api/od/v1/kani/getUserSID'):
         try:
-            res = await broker.post(ep, {'userId': uid, 'userData': user_data}, allow_not_ok=True)
+            res = await _post_auth(ep, {'userId': uid, 'userData': user_data})
             cand = res.get('sessionID') or res.get('userSession')
             if isinstance(cand, str) and cand.strip() and res.get('stat', res.get('status', 'Ok')) == 'Ok':
                 session_id = cand.strip()
@@ -394,6 +411,8 @@ async def exchange_direct_api_key(broker: Broker, user_id: str, api_key: str) ->
         except HTTPException as exc:
             if exc.status_code == 503:
                 raise
+            continue
+        except Exception:
             continue
     if not session_id:
         raise HTTPException(401, 'Alice Blue rejected the API Key checksum. Use the Customer API Key from ANT Web -> Apps -> API Key, or connect via Alice Blue SSO.')
@@ -917,7 +936,7 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                 'source': src_label,
             }
 
-        if str(config.get('IWSM_MARKET_DATA_PROVIDER') or 'hybrid').strip().lower() == 'nse' and exch == 'nse_fo' and hasattr(app.state, 'nse_live'):
+        if str(config.get('IWSM_MARKET_DATA_PROVIDER') or 'hybrid').strip().lower() in ('nse', 'hybrid') and exch == 'nse_fo' and hasattr(app.state, 'nse_live') and not getattr(broker, '_has_mock_transport', False) and local_owner_mode and (not start or start >= today_ist or (datetime.strptime(today_ist, '%Y-%m-%d').date() - datetime.strptime(start, '%Y-%m-%d').date()).days <= 6):
             try:
                 nse_live_exps = await app.state.nse_live.fetch_expiries(underlying)
                 if nse_live_exps:
@@ -934,7 +953,7 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                         'marketStatus': market_status_ist(),
                         'source': 'NSE Live Option Chain',
                     }
-            except HTTPException:
+            except Exception:
                 pass
 
         try:

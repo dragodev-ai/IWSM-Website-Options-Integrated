@@ -523,10 +523,10 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
             except (ValueError, OSError, sqlite3.Error):
                 pass
 
-        # 5. Check local verified NSE derivatives archive (covers all 218+ NSE F&O stocks & indices)
+        # 5. Check local verified NSE derivatives archive (covers all 218+ NSE F&O stocks & indices across 2017–2026)
         if exch == 'nse_fo' and nse_archive and nse_archive.available() and error.status_code in (401, 403, 404, 422, 429, 500, 502, 503, 504):
             try:
-                nse_res = await asyncio.to_thread(nse_archive.load, underlying, expiry, start, eff_end)
+                nse_res = await asyncio.to_thread(nse_archive.load, underlying, expiry, start, eff_end, True)
                 opt_lot, _, _ = await resolve_nfo_contract_meta(underlying, expiry, eff_end)
                 if opt_lot:
                     for c in nse_res.get('dataset', {}).get('contracts', []):
@@ -534,7 +534,7 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                             c['lotSize'] = int(opt_lot)
                 nse_res['dataset'].setdefault('metadata', {})['dataSourceStatus'] = 'HISTORICAL'
                 nse_res['notice'] = (
-                    f"Showing verified NSE historical option-chain archive for {underlying} ({expiry}) as of {nse_res['asOf']}."
+                    f"Showing verified NSE historical option-chain archive for {underlying} ({expiry or 'listed expiries'}) as of {nse_res['asOf']}."
                 )
                 return nse_res
             except (ValueError, OSError, sqlite3.Error):
@@ -594,10 +594,12 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
     async def get_market_status(underlying: str = '', exch: str = ''):
         cov = snap_store.coverage(symbol=underlying, exchange=exch)
         pq_cov = parquet_store.coverage(symbol=underlying, exchange=exch) if parquet_store else {'hasParquet': False, 'totalRowsInstalled': 0, 'symbols': []}
+        arch_cov = nse_archive.coverage(symbol=underlying) if (nse_archive and nse_archive.available() and (not exch or exch == 'nse_fo')) else {'available': False, 'tradingDays': 0}
         return {
             'marketStatus': market_status_ist(),
             'snapshotCoverage': cov,
             'parquetCoverage': pq_cov,
+            'archiveCoverage': arch_cov,
         }
 
     @app.get(prefix + '/instruments')
