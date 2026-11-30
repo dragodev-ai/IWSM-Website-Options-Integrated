@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/</loc>
+    <lastmod>2026-11-30</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/"/>
+    <image:image>
+      <image:loc>https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/assets/assets/iwsm-og-share.jpg</image:loc>
+      <image:title>Institute of World Stock Market (IWSM) Jaipur — Stock Market Courses</image:title>
+      <image:caption>IWSM Complete 100-Day Stock Market &amp; Options Trading Course in Jaipur</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/assets/banners/banner-1-course-1920.webp</image:loc>
+      <image:title>IWSM Gamma 100-Day Complete Market Mastery Program</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/strategy-builder.html</loc>
+    <lastmod>2026-11-30</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/strategy-builder.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/strategy-builder.html"/>
+    <image:image>
+      <image:loc>https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/assets/assets/iwsm-og-share.jpg</image:loc>
+      <image:title>IWSM Strategy Lab — Free NSE Options Strategy Builder &amp; Simulator</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/reviews.html</loc>
+    <lastmod>2026-11-30</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="en-IN" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/reviews.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/reviews.html"/>
+    <image:image>
+      <image:loc>https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/assets/assets/iwsm-og-share.jpg</image:loc>
+      <image:title>IWSM Jaipur 4.9-Star Verified Student Google Reviews</image:title>
+    </image:image>
+  </url>
+</urlset>

@@ -18,7 +18,7 @@
       courseParam: 'Working Professionals Mentorship',
       chipLabel: '● Flexible Evening Schedule',
       chipTag: 'Index & Swing Focus',
-      imgSrc: 'assets/personas/working-professionals.jpg',
+      imgSrc: 'assets/personas/working-professionals.webp',
       imgAlt: 'Corporate professional learning stock market trading after office hours'
     },
     'housewives': {
@@ -35,7 +35,7 @@
       courseParam: 'Homemakers Trading Program',
       chipLabel: '● Learn from Home Comfort',
       chipTag: 'Capital Safety First',
-      imgSrc: 'assets/personas/housewives.jpg',
+      imgSrc: 'assets/personas/housewives.webp',
       imgAlt: 'Independent woman learner building financial knowledge from home'
     },
     'students': {
@@ -52,7 +52,7 @@
       courseParam: 'Student Trader Fast-Track',
       chipLabel: '● Career-Ready Certifications',
       chipTag: 'Student Discount Available',
-      imgSrc: 'assets/personas/students.jpg',
+      imgSrc: 'assets/personas/students.webp',
       imgAlt: 'Ambitious college students learning algorithmic and price action trading'
     },
     'investors': {
@@ -69,7 +69,7 @@
       courseParam: 'Long-Term Wealth Allocation',
       chipLabel: '● Deep Value & Multibaggers',
       chipTag: 'Hedging Strategies',
-      imgSrc: 'assets/personas/investors.jpg',
+      imgSrc: 'assets/personas/investors.webp',
       imgAlt: 'Analytical stock market investor reviewing fundamental equity valuation'
     },
     'scalpers': {
@@ -86,7 +86,7 @@
       courseParam: 'Intraday Scalping Mastery',
       chipLabel: '● Fast Order Execution',
       chipTag: 'Strict 1:2+ R:R',
-      imgSrc: 'assets/personas/scalpers.jpg',
+      imgSrc: 'assets/personas/scalpers.webp',
       imgAlt: 'Intense day trader executing fast momentum scalping setups'
     },
     'traders': {
@@ -103,7 +103,7 @@
       courseParam: 'Systematic Swing Trading',
       chipLabel: '● Multi-Timeframe Playbook',
       chipTag: 'Institutional Systems',
-      imgSrc: 'assets/personas/traders.jpg',
+      imgSrc: 'assets/personas/traders.webp',
       imgAlt: 'Experienced trader analyzing technical charts across multiple timeframes'
     },
     'entrepreneurs': {
@@ -120,7 +120,7 @@
       courseParam: 'Entrepreneurs Treasury Hedging',
       chipLabel: '● Corporate Wealth & Hedging',
       chipTag: 'Business Treasury',
-      imgSrc: 'assets/personas/entrepreneurs.jpg',
+      imgSrc: 'assets/personas/entrepreneurs.webp',
       imgAlt: 'Business owner managing corporate treasury and market risk hedging'
     }
   };

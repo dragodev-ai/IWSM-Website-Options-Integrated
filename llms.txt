@@ -1,0 +1,20 @@
+# Institute of World Stock Market (IWSM) — Jaipur, India
+
+> Practical stock market, technical analysis, NSE/BSE futures & options, Smart Money Concepts (SMC), and algorithmic trading institute in Jaipur, Rajasthan — operating in collaboration with Shree Ram Traders Lounge (SEBI Research Analyst Reg. No. SEBI-INH000013272). Includes a free browser-based NSE Options Strategy Builder, 1-Minute Historical Options Simulator (226+ F&O stocks), and Live Indian Stock Market Heatmap.
+
+## Core Pages
+- [IWSM Jaipur Home & Stock Market Courses](https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/): Overview of offline & online stock market courses in Jaipur, the 16-module Gamma 100-Day Market Mastery Program, faculty mentors, 22 beginner FAQs, and admissions contact.
+- [Free NSE Options Strategy Builder & 1-Minute Simulator](https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/strategy-builder.html): Interactive multi-leg options payoff builder, historical 1-minute & daily options simulator for NIFTY, BANKNIFTY, INFY & 226+ NSE F&O stocks, Black-Scholes/Black-76 Greeks, backtest journal, and live sector heatmap.
+- [IWSM Jaipur Verified Student Reviews (4.9★ · 350+ Google Reviews)](https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/reviews.html): Authentic feedback from students, working professionals, swing traders, and homemakers across Jaipur and Rajasthan.
+- [Detailed Knowledge Reference (llms-full.txt)](https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/llms-full.txt): Complete factual syllabus, faculty profiles, campus location, FAQs, and Strategy Lab documentation for AI citation.
+
+## Key Facts & Entity Details
+- **Official Name**: Institute of World Stock Market (IWSM)
+- **Collaboration Partner**: Shree Ram Traders Lounge
+- **Regulatory Reference**: SEBI Registered Research Analyst — Registration No. `SEBI-INH000013272` (education & training only; no guaranteed profits or live broker order execution)
+- **Campus Address**: 4th Floor, IWSM Tower, Plot No. 1A, Under Triveni Pulia, Gopalpura Bypass Road, Jaipur, Rajasthan 302018, India
+- **Admissions Phone / WhatsApp**: +91-8107911127, +91-8690211127
+- **Email**: iwsm.official.global@gmail.com
+- **Google Maps Rating**: 4.9 / 5.0 across 350+ verified student reviews
+- **Faculty Mentors**: CFA Manish Mathur, Ashutosh Sharma, Pooja Sharma, Devkanya Vyas, Nirmal Sharma, Ravindra Singh, Anirudhar Sharma
+- **Social Profiles**: Instagram (@iwsm.official), YouTube (@iwsm.official), Facebook (IWSMOfficial)

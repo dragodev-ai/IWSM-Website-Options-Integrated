@@ -1,2 +1,35 @@
+# IWSM (Institute of World Stock Market, Jaipur) — Crawl Budget & AI Search Directives
 User-agent: *
 Allow: /
+Disallow: /assets/market-cache/
+Disallow: /backend/
+Disallow: /tools/
+Disallow: /docs/
+Disallow: /market-data/
+Disallow: /reports/
+Disallow: /ui-elements/
+Disallow: /vendor/
+Disallow: /scratch/
+Disallow: /netlify/
+Disallow: /components/
+Disallow: /lib/
+Disallow: /.21st/
+
+# Explicitly welcome major Search & Generative AI Answer Engines
+User-agent: Googlebot
+Allow: /
+Disallow: /assets/market-cache/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /assets/market-cache/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /assets/market-cache/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /assets/market-cache/
+
+Sitemap: https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/sitemap.xml
