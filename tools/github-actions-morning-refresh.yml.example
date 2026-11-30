@@ -1,0 +1,50 @@
+name: Automated Morning NSE Market Data Refresh
+
+on:
+  schedule:
+    # 08:50 AM IST (03:20 UTC) Mon-Fri: ingest previous NSE session bhavcopy & rebuild 226+ stock archive
+    - cron: '20 3 * * 1-5'
+    # 09:40 AM IST (04:10 UTC) Mon-Fri: capture fresh morning 1-minute intraday option chains
+    - cron: '10 4 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iwsm-morning-market-refresh
+  cancel-in-progress: true
+
+jobs:
+  refresh-market-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install lightweight dependencies
+        run: python -m pip install --upgrade pip httpx cryptography fastapi
+
+      - name: Refresh NSE UDiFF archive and 1-minute intraday caches
+        run: python tools/morning_market_refresh.py --cloud --days-back 14
+
+      - name: Commit and publish refreshed market cache
+        run: |
+          git config user.name "IWSM Market Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add assets/market-cache/*.json js/fno-archive-bundle.js
+          if git diff --cached --quiet; then
+            echo "Market cache already up to date."
+            exit 0
+          fi
+          STAMP=$(TZ='Asia/Kolkata' date +'%Y-%m-%d %H:%M IST')
+          git commit -m "chore(market-data): automated morning NSE refresh (${STAMP})"
+          git push origin HEAD:main

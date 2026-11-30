@@ -1067,8 +1067,9 @@ def build():
     root = here.parent.parent
     folder = Path(os.environ['LOCALAPPDATA']) / 'IWSM'
     folder.mkdir(parents=True, exist_ok=True)
+    safe_env = folder / 'aliceblue.env'
     env_file = here / '.env'
-    config = settings([folder / 'aliceblue.env', root / '.env', env_file])
+    config = settings([env_file, root / '.env', safe_env])
     config['ALICEBLUE_SESSION_ENCRYPTION_KEY'] = ensure_session_key(folder, config)
     if not config.get('ALICEBLUE_REDIRECT_URL'):
         config['ALICEBLUE_REDIRECT_URL'] = 'http://127.0.0.1:4174' + PREFIX + '/auth/callback'
@@ -1081,7 +1082,7 @@ def build():
         str(folder / 'aliceblue-sessions.sqlite3'),
         snapshot_db=config.get('ALICEBLUE_SNAPSHOT_DB_PATH') or str(folder / 'option-snapshots.sqlite3'),
         local_owner_mode=is_local_owner,
-        env_path=str(env_file),
+        env_path=str(safe_env),
     )
     app.state.enable_prewarm = True
     return app

@@ -22,10 +22,12 @@ import uvicorn
 
 from alice_service import PREFIX, create_app, ensure_session_key, settings
 folder = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "IWSM"
+folder.mkdir(parents=True, exist_ok=True)
+safe_env = folder / "aliceblue.env"
 config = settings([
-    folder / "aliceblue.env",
-    ROOT / ".env",
     HERE / ".env",
+    ROOT / ".env",
+    safe_env,
 ])
 config.setdefault("ALICEBLUE_APP_CODE", "")
 config.setdefault("ALICEBLUE_API_SECRET", "")
@@ -41,7 +43,7 @@ app = create_app(
     config,
     str(folder / "aliceblue-sessions.sqlite3"),
     local_owner_mode=is_local_owner,
-    env_path=str(HERE / ".env"),
+    env_path=str(safe_env),
 )
 app.state.enable_prewarm = True
 

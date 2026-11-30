@@ -1518,8 +1518,15 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                 if cur_dt.weekday() < 5:
                     trading_back += 1
             start_iso = cur_dt.strftime('%Y-%m-%d')
+            # Auto-sync any missing NSE daily bhavcopies over the last 10 days into archive.sqlite3 on startup
+            if nse_archive and nse_archive.available():
+                try:
+                    sync_start = (now_dt - timedelta(days=10)).strftime('%Y-%m-%d')
+                    await asyncio.to_thread(nse_archive._sync_if_enabled, sync_start, end_iso)
+                except Exception:
+                    pass
             req_stub = _InternalReq()
-            for sym in ('NIFTY', 'RELIANCE', 'BANKNIFTY'):
+            for sym in ('NIFTY', 'INFY', 'RELIANCE', 'BANKNIFTY', 'TCS', 'HDFCBANK'):
                 try:
                     exps = await public_expiries(sym, 'nse_fo', start_iso)
                     if exps:
@@ -1530,7 +1537,39 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
         except Exception:
             pass
 
+    async def _daily_morning_scheduler():
+        """Background morning auto-refresh loop (08:45 & 09:35 IST weekdays) when local server stays running."""
+        last_ran_slots = set()
+        while True:
+            try:
+                await asyncio.sleep(60)
+                if not getattr(app.state, 'enable_prewarm', False):
+                    continue
+                now_ist = datetime.now(IST)
+                if now_ist.weekday() >= 5:
+                    continue
+                hm = (now_ist.hour, now_ist.minute)
+                slot = None
+                if (8, 45) <= hm <= (8, 55):
+                    slot = (now_ist.strftime('%Y-%m-%d'), 'morning-pre')
+                elif (9, 35) <= hm <= (9, 45):
+                    slot = (now_ist.strftime('%Y-%m-%d'), 'morning-open')
+                if slot and slot not in last_ran_slots:
+                    last_ran_slots.add(slot)
+                    if len(last_ran_slots) > 20:
+                        last_ran_slots.clear()
+                        last_ran_slots.add(slot)
+                    masters.clear()
+                    cache.clear()
+                    serialized_replay_cache.clear()
+                    await _startup_prewarm()
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                continue
+
     @app.on_event('startup')
     async def _on_startup_prewarm():
         if getattr(app.state, 'enable_prewarm', False):
             app.state.prewarm_task = asyncio.create_task(_startup_prewarm())
+            app.state.morning_scheduler_task = asyncio.create_task(_daily_morning_scheduler())
