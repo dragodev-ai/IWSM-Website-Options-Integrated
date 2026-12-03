@@ -1,4 +1,4 @@
-/* IWSM Options Simulator shell. Market data, snapshot recording, multi-timeframe candlesticks, analytics, and execution are driven by IWSMOpstraReplay. */
+/* IWSM Options Simulator shell — Exact Opstra layout & zero clutter, styled in IWSM Light & Dark website theme. */
 (function (root) {
   'use strict';
 
@@ -8,109 +8,83 @@
 
     host.innerHTML = `
       <div id="opstra-simulator-root">
-        <!-- Top Header -->
+        <!-- Top Header (Exact Opstra: Title + 3 Action Buttons ONLY) -->
         <header class="opstra-top-header">
-          <div class="opstra-title-wrap">
-            <h1 class="opstra-main-title">Options Simulator</h1>
-            <span class="opstra-market-pill" id="opstra-market-status" role="status">Checking IST session…</span>
-          </div>
+          <h1 class="opstra-main-title">Options Simulator</h1>
           <div class="opstra-top-actions">
             <button type="button" class="opstra-btn-navy" id="opstra-btn-new">+ NEW SIMULATION</button>
             <button type="button" class="opstra-btn-navy" id="opstra-btn-simulations">↻ SIMULATIONS</button>
             <button type="button" class="opstra-btn-navy" id="opstra-btn-liquidity">LIQUIDITY GUIDELINES</button>
-            <button type="button" class="opstra-btn-soft" id="opstra-btn-live-chain" title="Fetch live exchange option-chain snapshot">⚡ LIVE CHAIN</button>
-            <button type="button" class="opstra-btn-soft" id="opstra-btn-recorder" title="Historical option-chain snapshot recorder & coverage">🗄 SNAPSHOT STORE</button>
           </div>
         </header>
 
-        <!-- Instrument Search & Market Information Panel -->
-        <div class="opstra-meta-strip">
-          <div class="opstra-symbol-block">
-            <div class="opstra-symbol-picker-row">
-              <div class="opstra-search-box">
+        <!-- Transient status toast (hidden when idle) -->
+        <p class="opstra-status" id="opstra-status" role="status" aria-live="polite" hidden></p>
+
+        <!-- Card 1: Underlying Combobox, 5 Info Pills & 2 Date Pickers -->
+        <section class="opstra-meta-strip" aria-label="Underlying and Simulation Dates">
+          <div class="opstra-meta-top">
+            <div class="opstra-combobox" id="opstra-combobox">
+              <div class="opstra-combo-input-wrap">
                 <input
-                  type="search"
+                  type="text"
                   id="opstra-symbol-search"
-                  class="opstra-symbol-search"
-                  placeholder="Filter symbol (NIFTY, SENSEX, RELIANCE…)"
-                  aria-label="Search Index or Stock F&O instrument"
+                  class="opstra-symbol-input"
+                  value="NIFTY"
+                  placeholder="Search index or stock (e.g. NIFTY, Infosys, RELIANCE)"
+                  aria-label="Select Index/Stock"
+                  aria-autocomplete="list"
+                  aria-controls="opstra-search-matches"
+                  aria-expanded="false"
                   autocomplete="off"
                 >
+                <button type="button" class="opstra-combo-caret" id="opstra-symbol-caret" aria-label="Show instrument list" tabindex="-1">▾</button>
               </div>
-              <select id="opstra-symbol-select" class="opstra-symbol-select" aria-label="Select Index or Stock">
+              <select id="opstra-symbol-select" class="opstra-symbol-select-native" aria-hidden="true" tabindex="-1" hidden>
                 <option value="nse_fo|NIFTY" selected>NIFTY</option>
               </select>
+              <div id="opstra-search-matches" class="opstra-combo-dropdown" role="listbox" aria-label="F&amp;O instruments" hidden></div>
+              <span class="opstra-helper-text">Select Index/Stock</span>
             </div>
-            <div id="opstra-search-matches" class="opstra-search-matches" role="listbox" aria-label="Matching F&amp;O instruments" hidden></div>
-            <span class="opstra-helper-text" id="opstra-instrument-meta">Select Index/Stock · Loading F&amp;O contract directory…</span>
+          </div>
 
-            <div class="opstra-badges-row" aria-label="Underlying and volatility summary">
-              <span class="opstra-badge opstra-badge-spot" title="Observed underlying cash/index price">Spot Price: <strong id="opstra-val-spot">—</strong></span>
-              <span class="opstra-badge opstra-badge-future" title="Observed nearest/matched futures contract price">Futures Price: <strong id="opstra-val-future">—</strong></span>
-              <span class="opstra-badge opstra-badge-lot" title="Verified contract lot size">Lot Size: <strong id="opstra-val-lot">—</strong></span>
-              <span class="opstra-badge opstra-badge-iv" title="ATM Implied Volatility (calculated via BSM/Black-76 when not exchange-supplied)">IV: <strong id="opstra-val-iv">—</strong></span>
+          <div class="opstra-meta-bottom">
+            <div class="opstra-badges-row" aria-label="Underlying market summary">
+              <span class="opstra-badge opstra-badge-spot">Spot Price: <strong id="opstra-val-spot">—</strong></span>
+              <span class="opstra-badge opstra-badge-future">Futures Price: <strong id="opstra-val-future">—</strong></span>
+              <span class="opstra-badge opstra-badge-lot">Lot Size: <strong id="opstra-val-lot">—</strong></span>
+              <span class="opstra-badge opstra-badge-iv">IV: <strong id="opstra-val-iv">—</strong></span>
               <button type="button" class="opstra-badge-btn" id="opstra-btn-iv-chart">NIFTY IV Chart</button>
-              <span class="opstra-badge opstra-badge-atm" title="At-the-money strike">ATM: <strong id="opstra-val-atm">—</strong></span>
-              <span class="opstra-badge opstra-badge-vix" title="India VIX volatility index">VIX: <strong id="opstra-val-vix">—</strong></span>
+            </div>
+
+            <div class="opstra-dates-block">
+              <div class="opstra-date-field">
+                <span class="opstra-date-top-label">Date</span>
+                <input type="date" class="opstra-date-input" id="opstra-start-date" aria-label="Select Start Date">
+                <span class="opstra-helper-text">Select Start Date</span>
+              </div>
+              <div class="opstra-date-field">
+                <span class="opstra-date-top-label">Date</span>
+                <input type="date" class="opstra-date-input" id="opstra-payoff-date" aria-label="Select Pay-off Date">
+                <span class="opstra-helper-text">Select Pay-off Date</span>
+              </div>
             </div>
           </div>
+        </section>
 
-          <div class="opstra-dates-block">
-            <div class="opstra-date-field">
-              <span class="opstra-date-top-label">Date</span>
-              <input type="date" class="opstra-date-input" id="opstra-start-date" aria-label="Select Start Date">
-              <span class="opstra-helper-text">Select Start Date</span>
-            </div>
-            <div class="opstra-date-field">
-              <span class="opstra-date-top-label">Date</span>
-              <input type="date" class="opstra-date-input" id="opstra-payoff-date" aria-label="Select Pay-off Date">
-              <span class="opstra-helper-text">Select Pay-off Date</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Expiry, Timeframe Selector & Playback Toolbar -->
-        <section class="opstra-controls-section" aria-label="Simulation and Timeframe Controls">
+        <!-- Card 2: Expiry, Record Simulation & 13-Control Playback Toolbar -->
+        <section class="opstra-controls-section" aria-label="Expiry and Playback Controls">
           <div class="opstra-expiry-row">
-            <div class="opstra-expiry-left">
-              <div>
-                <select id="opstra-expiry-select" class="opstra-expiry-select" aria-label="Select Expiry">
-                  <option value="">Loading expiries…</option>
-                </select>
-                <div class="opstra-helper-text" id="opstra-expiry-meta">Select Expiry (Weekly / Monthly)</div>
-              </div>
-              <div class="opstra-live-bar">
-                <button type="button" class="opstra-btn-soft" id="opstra-btn-live-refresh" title="Refresh live option chain snapshot">↻ Refresh</button>
-                <label class="opstra-inline-toggle" title="Auto-refresh live option chain">
-                  <input type="checkbox" id="opstra-auto-refresh">
-                  <span>Auto (10s)</span>
-                </label>
-                <span class="opstra-freshness-tag" id="opstra-last-updated">Updated: —</span>
-              </div>
+            <div class="opstra-expiry-field">
+              <select id="opstra-expiry-select" class="opstra-expiry-select" aria-label="Select Expiry">
+                <option value="">Loading…</option>
+              </select>
+              <span class="opstra-helper-text">Select Expiry</span>
             </div>
 
-            <div class="opstra-expiry-right">
-              <span class="opstra-coverage-tag" id="opstra-snapshot-coverage" title="Earliest genuinely recorded historical option-chain snapshot">Snapshots: checking…</span>
-              <button type="button" id="opstra-btn-record" class="opstra-btn-record">
-                <span class="opstra-dot-red">●</span> RECORD SIMULATION
-              </button>
-            </div>
-          </div>
-
-          <!-- Always-Clickable Multi-Timeframe Selector Bar (1m, 5m, 13m, 15m, 16m, 30m, 60m, 1D) -->
-          <div class="opstra-tf-bar" role="group" aria-label="Intraday and Daily Timeframe Selector">
-            <span class="opstra-tf-label">TIMEFRAME:</span>
-            <div class="opstra-tf-pills" id="opstra-tf-pills">
-              <button type="button" class="opstra-tf-pill active" data-tf="1" aria-pressed="true">1 Min</button>
-              <button type="button" class="opstra-tf-pill" data-tf="5" aria-pressed="false">5 Min</button>
-              <button type="button" class="opstra-tf-pill" data-tf="13" aria-pressed="false">13 Min</button>
-              <button type="button" class="opstra-tf-pill" data-tf="15" aria-pressed="false">15 Min</button>
-              <button type="button" class="opstra-tf-pill" data-tf="16" aria-pressed="false">16 Min</button>
-              <button type="button" class="opstra-tf-pill" data-tf="30" aria-pressed="false">30 Min</button>
-              <button type="button" class="opstra-tf-pill" data-tf="60" aria-pressed="false">60 Min</button>
-              <button type="button" class="opstra-tf-pill" data-tf="1440" aria-pressed="false">1 Day</button>
-            </div>
-            <span class="opstra-tf-ohlc-summary" id="opstra-tf-ohlc-summary">Candle OHLC: —</span>
+            <button type="button" id="opstra-btn-record" class="opstra-btn-record" aria-pressed="false">
+              <span class="opstra-dot-red">●</span> RECORD SIMULATION
+            </button>
           </div>
 
           <div class="opstra-playback-bar">
@@ -123,17 +97,12 @@
             </div>
 
             <div class="opstra-playback-group opstra-playback-center" role="group" aria-label="Playback speed and transport">
-              <button type="button" id="opstra-btn-rewind" class="opstra-btn-step-back" title="Rewind cursor to start of loaded window">⏮ RESET</button>
-
               <div class="opstra-select-with-sub">
                 <select id="opstra-timeframe" aria-label="Timeframe">
-                  <option value="1" selected>1 Min</option>
-                  <option value="5">5 Min</option>
-                  <option value="13">13 Min</option>
+                  <option value="1">1 Min</option>
+                  <option value="5" selected>5 Min</option>
                   <option value="15">15 Min</option>
-                  <option value="16">16 Min</option>
                   <option value="30">30 Min</option>
-                  <option value="60">60 Min</option>
                   <option value="1440">1 Day</option>
                 </select>
                 <small>Timeframe</small>
@@ -141,205 +110,107 @@
 
               <div class="opstra-select-with-sub">
                 <select id="opstra-speed" aria-label="Playback Speed">
-                  <option value="500">0.5 sec</option>
                   <option value="1000">1 sec</option>
-                  <option value="2000">2 sec</option>
                   <option value="3000" selected>3 sec</option>
                   <option value="5000">5 sec</option>
                 </select>
                 <small>Speed</small>
               </div>
 
-              <button type="button" id="opstra-btn-play" class="opstra-btn-play">
-                <span id="opstra-play-icon">▶</span> PLAY
-              </button>
+              <button type="button" id="opstra-btn-play" class="opstra-btn-play" aria-pressed="false">▶ PLAY</button>
             </div>
 
             <div class="opstra-playback-group" role="group" aria-label="Step forward">
-              <button type="button" class="opstra-btn-step-fwd opstra-step-amber" data-mins="1">→ 1 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-terracotta" data-mins="5">→ 5 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-slate" data-mins="15">→ 15 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-mednavy" data-mins="30">→ 30 MIN</button>
-              <button type="button" class="opstra-btn-step-fwd opstra-step-darknavy" data-mins="1440">&gt; 1 DAY</button>
-            </div>
-          </div>
-
-          <div class="opstra-clock-row">
-            <div class="opstra-clock-jump"></div>
-            <div class="opstra-sim-clock" id="opstra-sim-clock">Loading replay…</div>
-            <div class="opstra-clock-actions">
-              <button type="button" class="opstra-btn-soft" id="opstra-btn-toggle-candles" aria-expanded="true">CANDLE CHART</button>
-              <button type="button" class="opstra-btn-navy" id="opstra-btn-strategies">STRATEGIES</button>
-              <button type="button" class="opstra-btn-navy" id="opstra-btn-get-chain" aria-expanded="true">GET OPTION CHAIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-1m" data-mins="1">→ 1 MIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-5m" data-mins="5">→ 5 MIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-15m" data-mins="15">→ 15 MIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-30m" data-mins="30">→ 30 MIN</button>
+              <button type="button" class="opstra-btn-step-fwd opstra-step-1d" data-mins="1440">&gt; 1 DAY</button>
             </div>
           </div>
         </section>
 
-        <!-- Synchronized Intraday OHLC Candlestick Chart Panel -->
-        <section class="opstra-candle-panel" id="opstra-candle-panel" aria-label="Historical Intraday Candlestick Chart">
-          <div class="opstra-candle-toolbar">
-            <div class="opstra-candle-left">
-              <strong class="opstra-candle-heading" id="opstra-candle-heading">NIFTY · 5m Intraday Chart</strong>
-              <select id="opstra-candle-series" class="opstra-candle-series-select" aria-label="Chart instrument or option leg">
-                <option value="spot">Underlying Spot</option>
-              </select>
-              <span class="opstra-candle-count-badge" id="opstra-candle-count">0 candles</span>
-            </div>
-            <div class="opstra-candle-right">
-              <label class="opstra-candle-pan-wrap" title="Scroll earlier / later candles within causal window">
-                <span>Scroll</span>
-                <input type="range" id="opstra-candle-pan" min="0" max="100" value="100" aria-label="Scroll historical candles">
-              </label>
-              <div class="opstra-candle-zoom-group" role="group" aria-label="Chart zoom controls">
-                <button type="button" class="opstra-btn-soft" id="opstra-candle-zoom-in" title="Zoom in (fewer candles)">＋</button>
-                <button type="button" class="opstra-btn-soft" id="opstra-candle-zoom-out" title="Zoom out (more candles)">－</button>
-                <button type="button" class="opstra-btn-soft" id="opstra-candle-zoom-reset" title="Fit all causal candles up to simulation cursor">Fit All</button>
-              </div>
-            </div>
+        <!-- Sub-Bar: Centered Clock + Right Strategies & Get Option Chain -->
+        <div class="opstra-clock-row">
+          <div class="opstra-clock-spacer" aria-hidden="true"></div>
+          <div class="opstra-sim-clock" id="opstra-sim-clock">Loading…</div>
+          <div class="opstra-clock-actions">
+            <button type="button" class="opstra-btn-navy" id="opstra-btn-strategies">STRATEGIES</button>
+            <button type="button" class="opstra-btn-navy" id="opstra-btn-get-chain" aria-expanded="true">GET OPTION CHAIN</button>
           </div>
-          <div class="opstra-candle-stage" id="opstra-candle-stage">
-            <div class="opstra-candle-tooltip" id="opstra-candle-tooltip" hidden></div>
-            <div id="opstra-candle-svg-wrap" class="opstra-candle-svg-wrap"></div>
-          </div>
-        </section>
+        </div>
 
-        <!-- Middle Section: Multi-Leg Strategy Builder, Positions & Payoff / Greeks / P&L -->
-        <div class="opstra-middle-section" id="opstra-middle-section">
-          <!-- Left: Strategy Builder & Positions Card -->
+        <!-- Middle Section: Strategy Positions & Payoff / Greeks / P&L (Hidden until >= 1 position exists) -->
+        <div class="opstra-middle-section" id="opstra-middle-section" hidden>
+          <!-- Left Card: Strategy Positions -->
           <div class="opstra-positions-card">
             <div>
               <div class="opstra-card-header">
                 <span class="opstra-card-title">Strategy Positions</span>
-                <div class="opstra-card-header-actions">
-                  <button type="button" class="opstra-btn-soft" id="opstra-btn-toggle-builder" aria-expanded="true">+ Leg Builder</button>
-                  <button type="button" class="opstra-btn-reset" id="opstra-btn-reset" title="Clear all positions and start fresh">RESET</button>
-                </div>
+                <button type="button" class="opstra-btn-reset" id="opstra-btn-reset" title="Clear all positions">RESET</button>
               </div>
-
-              <!-- Flexible Multi-Leg Strategy Builder Form -->
-              <form id="opstra-leg-builder" class="opstra-leg-builder" aria-label="Custom Option Leg Builder">
-                <div class="opstra-builder-grid">
-                  <label>Side
-                    <select name="side" id="opstra-build-side" aria-label="Buy or Sell">
-                      <option value="1">BUY (+)</option>
-                      <option value="-1">SELL (−)</option>
-                    </select>
-                  </label>
-                  <label>Type
-                    <select name="type" id="opstra-build-type" aria-label="Option or Futures Type">
-                      <option value="CE">CE (Call)</option>
-                      <option value="PE">PE (Put)</option>
-                      <option value="FUT">FUT</option>
-                    </select>
-                  </label>
-                  <label>Expiry
-                    <select name="expiry" id="opstra-build-expiry" aria-label="Leg Expiry"></select>
-                  </label>
-                  <label>Strike
-                    <select name="strike" id="opstra-build-strike" aria-label="Leg Strike"></select>
-                  </label>
-                  <label>Lots
-                    <input type="number" name="lots" id="opstra-build-lots" min="1" max="1000" value="1" aria-label="Leg Lots">
-                  </label>
-                  <label>Entry ₹
-                    <input type="number" name="entryPrice" id="opstra-build-price" min="0" step="0.05" placeholder="Mkt" aria-label="Editable Entry Premium">
-                  </label>
-                </div>
-                <div class="opstra-builder-foot">
-                  <small id="opstra-build-quote-hint">Market quote auto-fills; edit Entry ₹ to override.</small>
-                  <button type="submit" class="opstra-btn-navy">+ ADD LEG</button>
-                </div>
-              </form>
-
               <div class="opstra-positions-list" id="opstra-positions-list"></div>
             </div>
 
-            <table class="opstra-metrics-table" aria-label="Strategy payoff summary metrics">
+            <table class="opstra-metrics-table" aria-label="Strategy summary metrics">
               <tbody>
                 <tr><td>Max. Profit</td><td id="opstra-metric-maxprofit">—</td></tr>
                 <tr><td>Max. Loss</td><td id="opstra-metric-maxloss">—</td></tr>
-                <tr><td>Net Premium</td><td id="opstra-metric-netpremium">—</td></tr>
-                <tr><td>Risk / Reward</td><td id="opstra-metric-rr">—</td></tr>
                 <tr><td>Breakevens</td><td id="opstra-metric-breakevens">—</td></tr>
                 <tr><td>Total PNL</td><td id="opstra-metric-totalpnl">—</td></tr>
               </tbody>
             </table>
           </div>
 
-          <!-- Right: Interactive Payoff Chart, Greeks & P&L Card -->
+          <!-- Right Card: Payoff Chart / Greeks / P&L -->
           <div class="opstra-payoff-card">
             <div class="opstra-payoff-tabs-row">
               <div class="opstra-payoff-tabs" role="tablist" aria-label="Strategy analysis views">
-                <button type="button" class="opstra-tab-btn active" data-tab="payoff">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M19 9l-5 5-4-4-3 3"/></svg>
+                <button type="button" class="opstra-tab-btn active" data-tab="payoff" role="tab" aria-selected="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M19 9l-5 5-4-4-3 3"/></svg>
                   PAYOFF CHART
                 </button>
-                <button type="button" class="opstra-tab-btn" data-tab="greeks">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v12M6 12h12"/></svg>
+                <button type="button" class="opstra-tab-btn" data-tab="greeks" role="tab" aria-selected="false">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg>
                   GREEKS
                 </button>
-                <button type="button" class="opstra-tab-btn" data-tab="pnl">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+                <button type="button" class="opstra-tab-btn" data-tab="pnl" role="tab" aria-selected="false">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
                   P&amp;L
                 </button>
               </div>
+              <button type="button" class="opstra-icon-btn opstra-refresh-btn" id="opstra-btn-refresh" title="Refresh quotes and recalculate">↻</button>
+            </div>
 
-              <div class="opstra-payoff-tools">
-                <button type="button" class="opstra-icon-btn" id="opstra-btn-refresh" title="Recalculate payoff and Greeks">↻</button>
-                <div class="opstra-toggle-group">
-                  <span>SPOT</span>
-                  <label class="opstra-switch" title="Toggle Spot / Futures basis">
-                    <input type="checkbox" id="opstra-basis-toggle">
-                    <span class="opstra-slider"></span>
-                  </label>
-                  <span>FUTURES</span>
-                </div>
+            <div class="opstra-payoff-subbar" id="opstra-payoff-subbar">
+              <div class="opstra-subbar-spacer" aria-hidden="true"></div>
+              <div class="opstra-chart-title" id="opstra-chart-title">NIFTY</div>
+              <div class="opstra-toggle-group">
+                <span>SPOT</span>
+                <label class="opstra-switch" title="Toggle Spot / Futures basis">
+                  <input type="checkbox" id="opstra-basis-toggle" aria-label="Use futures reference">
+                  <span class="opstra-slider"></span>
+                </label>
+                <span>FUTURES</span>
               </div>
             </div>
 
-            <div class="opstra-chart-title" id="opstra-chart-title">NIFTY</div>
             <div class="opstra-chart-container" id="opstra-chart-container"></div>
 
-            <div class="opstra-greeks-strip">
-              <span>Positional Delta: <strong id="opstra-pos-delta">—</strong></span>
-              <span>Theta: <strong id="opstra-pos-theta">—</strong></span>
-              <span>Gamma: <strong id="opstra-pos-gamma">—</strong></span>
-              <span>Vega: <strong id="opstra-pos-vega">—</strong></span>
-              <span>Rho: <strong id="opstra-pos-rho">—</strong></span>
-              <span class="opstra-right-pnl">Total PNL: <strong id="opstra-strip-pnl">—</strong></span>
+            <div class="opstra-greeks-strip" id="opstra-greeks-strip">
+              <span class="opstra-greek-chip">Positional Delta: <strong id="opstra-pos-delta">—</strong></span>
+              <span class="opstra-greek-chip">Theta: <strong id="opstra-pos-theta">—</strong></span>
+              <span class="opstra-greek-chip">Gamma: <strong id="opstra-pos-gamma">—</strong></span>
+              <span class="opstra-greek-chip">Vega: <strong id="opstra-pos-vega">—</strong></span>
+              <span class="opstra-greek-chip opstra-right-pnl">Total PNL: <strong id="opstra-strip-pnl">—</strong></span>
             </div>
           </div>
         </div>
 
-        <!-- Option Chain Section -->
+        <!-- Option Chain Section (Exact 11-Column Opstra Table + Futures Order Bar + Pagination) -->
         <section class="opstra-chain-section" id="opstra-chain-section" aria-label="Option Chain">
           <div class="opstra-chain-header">
-            <div class="opstra-chain-filters">
-              <input
-                type="search"
-                id="opstra-chain-search"
-                class="opstra-chain-search"
-                placeholder="Filter strike (e.g. 24000)"
-                aria-label="Filter option chain by strike"
-              >
-              <select id="opstra-chain-range" aria-label="Strike range around ATM">
-                <option value="15">ATM ±15 Strikes</option>
-                <option value="25" selected>ATM ±25 Strikes</option>
-                <option value="0">All Strikes</option>
-              </select>
-              <button type="button" class="opstra-btn-soft" id="opstra-btn-center-atm" title="Scroll Option Chain to ATM strike">⌖ ATM</button>
-              <label class="opstra-inline-toggle" title="Show Chg OI, Volume, and Bid/Ask columns">
-                <input type="checkbox" id="opstra-chain-detail-cols">
-                <span>Full Columns</span>
-              </label>
-              <label class="opstra-inline-toggle" title="Add legs immediately on B/S click without confirmation dialog">
-                <input type="checkbox" id="opstra-quick-trade">
-                <span>1-Click B/S</span>
-              </label>
-            </div>
-
             <h2 class="opstra-chain-title" id="opstra-chain-title">Option Chain</h2>
-
             <div class="opstra-chain-right-controls">
               <span class="opstra-chain-futures-quote">Futures: <strong id="opstra-chain-fut-price">—</strong></span>
               <div class="opstra-stepper">
@@ -352,46 +223,77 @@
             </div>
           </div>
 
-          <div class="opstra-chain-legend" id="opstra-chain-legend">
-            <span><i class="opstra-swatch-itm"></i> ITM</span>
-            <span><i class="opstra-swatch-atm"></i> ATM Strike</span>
-            <span><i class="opstra-swatch-pos"></i> Active Strategy Strike</span>
-            <span class="opstra-chain-sync-meta" id="opstra-chain-sync-meta"></span>
-            <span class="opstra-greeks-attribution">IV &amp; Greeks: Calculated (European BSM / Black-76, ACT/365) unless exchange-attributed</span>
-          </div>
-
           <div class="opstra-table-container" id="opstra-chain-scroll">
             <table class="opstra-chain-table" aria-label="Option chain strike quotes and actions">
               <thead id="opstra-chain-head">
-                <tr class="opstra-chain-group-row">
-                  <td class="opstra-group-cell opstra-group-call opstra-group-side" colspan="5" role="presentation"><span class="opstra-side-dot call" aria-hidden="true"></span>CALL OPTIONS (CE)</td>
-                  <td class="opstra-group-cell opstra-group-strike" role="presentation">STRIKES</td>
-                  <td class="opstra-group-cell opstra-group-put opstra-group-side" colspan="5" role="presentation"><span class="opstra-side-dot put" aria-hidden="true"></span>PUT OPTIONS (PE)</td>
-                </tr>
                 <tr class="opstra-chain-cols-row">
-                  <th scope="col" class="opstra-th-call opstra-th-act">Actions</th>
-                  <th scope="col" class="opstra-th-call">CallOI</th>
-                  <th scope="col" class="opstra-th-call opstra-col-detail" hidden>Call Chg OI</th>
-                  <th scope="col" class="opstra-th-call opstra-col-detail" hidden>Call Vol</th>
-                  <th scope="col" class="opstra-th-call opstra-col-detail" hidden>Call Bid / Ask</th>
-                  <th scope="col" class="opstra-th-call opstra-th-ltp">CallLTP</th>
-                  <th scope="col" class="opstra-th-call">CallIV</th>
-                  <th scope="col" class="opstra-th-call opstra-th-delta">CallDelta</th>
+                  <th scope="col" class="opstra-th-act">Actions</th>
+                  <th scope="col">CallOI</th>
+                  <th scope="col">CallLTP</th>
+                  <th scope="col">CallIV</th>
+                  <th scope="col">CallDelta</th>
                   <th scope="col" class="opstra-th-strike">Strikes</th>
-                  <th scope="col" class="opstra-th-put opstra-th-delta">PutDelta</th>
-                  <th scope="col" class="opstra-th-put">PutIV</th>
-                  <th scope="col" class="opstra-th-put opstra-th-ltp">PutLTP</th>
-                  <th scope="col" class="opstra-th-put opstra-col-detail" hidden>Put Bid / Ask</th>
-                  <th scope="col" class="opstra-th-put opstra-col-detail" hidden>Put Vol</th>
-                  <th scope="col" class="opstra-th-put opstra-col-detail" hidden>Put Chg OI</th>
-                  <th scope="col" class="opstra-th-put">PutOI</th>
-                  <th scope="col" class="opstra-th-put opstra-th-act">Actions</th>
+                  <th scope="col">PutDelta</th>
+                  <th scope="col">PutIV</th>
+                  <th scope="col">PutLTP</th>
+                  <th scope="col">PutOI</th>
+                  <th scope="col" class="opstra-th-act">Actions</th>
                 </tr>
               </thead>
               <tbody id="opstra-chain-body"></tbody>
             </table>
           </div>
+
+          <div class="opstra-chain-pagination" id="opstra-chain-pagination">
+            <label class="opstra-page-size-label">
+              <span>Rows per page:</span>
+              <select id="opstra-chain-page-size" aria-label="Rows per page">
+                <option value="all" selected>All</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </label>
+            <span id="opstra-chain-page-info" class="opstra-page-info">0-0 of 0</span>
+            <div class="opstra-page-nav">
+              <button type="button" id="opstra-chain-prev" class="opstra-page-btn" aria-label="Previous strikes page" disabled>‹</button>
+              <button type="button" id="opstra-chain-next" class="opstra-page-btn" aria-label="Next strikes page" disabled>›</button>
+            </div>
+          </div>
         </section>
+
+        <!-- Left-Edge Floating Quick-Add Option Chain Tab & Drawer (Exact Opstra) -->
+        <button type="button" id="opstra-quick-drawer-tab" class="opstra-quick-tab" title="Option Chain Quick Add" aria-label="Toggle quick Option Chain drawer" aria-expanded="false">▶</button>
+        <div id="opstra-quick-drawer-backdrop" class="opstra-drawer-backdrop" hidden></div>
+        <aside id="opstra-quick-drawer" class="opstra-quick-drawer" aria-label="Quick Option Chain" hidden>
+          <div class="opstra-drawer-head">
+            <div class="opstra-drawer-title-row">
+              <strong id="opstra-drawer-title">Option Chain</strong>
+              <span class="opstra-badge opstra-badge-spot">Spot: <strong id="opstra-drawer-spot">—</strong></span>
+              <span class="opstra-badge opstra-badge-future">Futures: <strong id="opstra-drawer-fut">—</strong></span>
+              <button type="button" id="opstra-drawer-close" class="opstra-drawer-close" aria-label="Close quick Option Chain">×</button>
+            </div>
+            <div class="opstra-drawer-subrow">
+              <span id="opstra-drawer-clock" class="opstra-drawer-clock">—</span>
+              <button type="button" id="opstra-drawer-add" class="opstra-btn-drawer-add" disabled>ADD POSITION(0)</button>
+            </div>
+          </div>
+          <div class="opstra-drawer-table-wrap">
+            <table class="opstra-drawer-table" aria-label="Compact quick-add option chain">
+              <thead>
+                <tr>
+                  <th scope="col">Actions</th>
+                  <th scope="col">CallDelta</th>
+                  <th scope="col">CallLTP</th>
+                  <th scope="col" class="opstra-th-strike">Strikes</th>
+                  <th scope="col">PutLTP</th>
+                  <th scope="col">PutDelta</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="opstra-drawer-body"></tbody>
+            </table>
+          </div>
+        </aside>
 
         <!-- Modals Container -->
         <div id="opstra-modal-container"></div>
