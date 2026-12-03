@@ -184,15 +184,27 @@ html[data-theme="dark"] #options-simulator {
   background: var(--op-action-hover) !important;
 }
 
-/* Transient Toast (hidden when idle) */
+/* Transient Toast / Alert Banner (hidden when idle) */
 #options-simulator .opstra-status {
   font-size: 12px;
+  font-weight: 500;
   color: var(--op-accent);
   background: var(--op-soft);
   border: 1px solid var(--op-border);
   border-radius: 5px;
-  padding: 6px 12px;
+  padding: 7px 12px;
   margin: 0 0 10px;
+}
+
+#options-simulator .opstra-status.is-error {
+  color: var(--op-loss);
+  background: rgba(198, 40, 40, 0.08);
+  border-color: rgba(198, 40, 40, 0.35);
+}
+
+html[data-theme="dark"] #options-simulator .opstra-status.is-error {
+  background: rgba(255, 143, 156, 0.12);
+  border-color: rgba(255, 143, 156, 0.42);
 }
 
 /* ===== Card 1: Underlying Combobox, 5 Inline Pills & 2 Dates ===== */
@@ -397,6 +409,7 @@ html[data-theme="dark"] #options-simulator {
 }
 
 #options-simulator .opstra-date-field {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -417,10 +430,222 @@ html[data-theme="dark"] #options-simulator {
   border-radius: 0 !important;
   padding: 3px 0 !important;
   background: transparent !important;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
 }
 
+#options-simulator .opstra-date-input:hover,
 #options-simulator .opstra-date-input:focus {
   border-bottom-color: var(--op-accent) !important;
+}
+
+/* Exact Opstra Floating Calendar Popover (290px Vuetify-style card in IWSM theme) */
+#options-simulator .opstra-cal-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  width: 290px;
+  background: var(--op-surface);
+  border: 1px solid var(--op-border);
+  border-radius: 6px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+  padding: 10px 10px 12px;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+#options-simulator .opstra-cal-popover.opstra-cal-align-right {
+  left: auto;
+  right: 0;
+}
+
+#options-simulator .opstra-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+#options-simulator .opstra-cal-nav {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 50% !important;
+  width: 30px !important;
+  height: 30px !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  color: var(--op-ink) !important;
+  font-size: 18px !important;
+  font-weight: 700 !important;
+  padding: 0 !important;
+  cursor: pointer;
+}
+
+#options-simulator .opstra-cal-nav:hover {
+  background: var(--op-soft) !important;
+}
+
+#options-simulator .opstra-cal-title {
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--op-ink) !important;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  padding: 4px 10px !important;
+  cursor: pointer;
+}
+
+#options-simulator .opstra-cal-title:hover {
+  background: var(--op-soft) !important;
+  color: var(--op-accent) !important;
+}
+
+#options-simulator .opstra-cal-dows {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  margin-bottom: 4px;
+}
+
+#options-simulator .opstra-cal-dow {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--op-muted);
+  padding: 4px 0;
+}
+
+#options-simulator .opstra-cal-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  justify-items: center;
+}
+
+#options-simulator .opstra-cal-empty {
+  width: 34px;
+  height: 34px;
+}
+
+#options-simulator .opstra-cal-day {
+  position: relative;
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 50% !important;
+  border: 1.5px solid transparent !important;
+  background: transparent !important;
+  color: var(--op-ink) !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+#options-simulator .opstra-cal-day:hover:not(:disabled):not(.is-selected) {
+  background: var(--op-soft) !important;
+}
+
+#options-simulator .opstra-cal-day.has-data {
+  font-weight: 700 !important;
+}
+
+#options-simulator .opstra-cal-day.has-data::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--op-accent);
+}
+
+#options-simulator .opstra-cal-day.is-today {
+  border-color: var(--op-accent) !important;
+  color: var(--op-accent) !important;
+  font-weight: 700 !important;
+}
+
+#options-simulator .opstra-cal-day.is-selected {
+  background: var(--op-action) !important;
+  border-color: var(--op-action) !important;
+  color: var(--op-action-ink) !important;
+  font-weight: 700 !important;
+}
+
+#options-simulator .opstra-cal-day.is-selected::after {
+  background: var(--op-action-ink);
+}
+
+#options-simulator .opstra-cal-day.is-muted {
+  color: var(--op-muted) !important;
+  opacity: 0.48;
+}
+
+#options-simulator .opstra-cal-months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 4px 2px;
+}
+
+#options-simulator .opstra-cal-month {
+  width: 100% !important;
+  padding: 9px 4px !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  color: var(--op-ink) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  cursor: pointer;
+}
+
+#options-simulator .opstra-cal-month:hover {
+  background: var(--op-soft) !important;
+}
+
+#options-simulator .opstra-cal-month.is-selected {
+  background: var(--op-action) !important;
+  color: var(--op-action-ink) !important;
+}
+
+#options-simulator .opstra-cal-years {
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+
+#options-simulator .opstra-cal-year {
+  width: 100% !important;
+  padding: 7px 10px !important;
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--op-ink) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  cursor: pointer;
+}
+
+#options-simulator .opstra-cal-year:hover {
+  background: var(--op-soft) !important;
+}
+
+#options-simulator .opstra-cal-year.is-selected {
+  background: var(--op-action) !important;
+  color: var(--op-action-ink) !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
 }
 
 /* ===== Card 2: Expiry, Record Simulation & 13-Control Playback Toolbar ===== */
@@ -620,6 +845,126 @@ html[data-theme="dark"] #options-simulator .opstra-step-1d { background: #163d6e
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* ===== Exact Opstra Inline Expandable STRATEGIES Panel ===== */
+#options-simulator .opstra-strat-panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  background: var(--op-surface);
+  border: 1px solid var(--op-border);
+  border-radius: 6px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  box-shadow: var(--op-shadow-card);
+}
+
+#options-simulator .opstra-strat-cats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 154px;
+  flex-shrink: 0;
+}
+
+#options-simulator .opstra-strat-cat {
+  width: 100% !important;
+  padding: 9px 10px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.04em;
+  background: transparent !important;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+#options-simulator .opstra-cat-bull {
+  color: var(--op-gain) !important;
+  border: 1.5px solid var(--op-gain) !important;
+}
+
+#options-simulator .opstra-cat-bull.active,
+#options-simulator .opstra-cat-bull:hover {
+  background: var(--op-gain) !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="dark"] #options-simulator .opstra-cat-bull.active,
+html[data-theme="dark"] #options-simulator .opstra-cat-bull:hover {
+  color: #03150e !important;
+}
+
+#options-simulator .opstra-cat-bear {
+  color: var(--op-loss) !important;
+  border: 1.5px solid var(--op-loss) !important;
+}
+
+#options-simulator .opstra-cat-bear.active,
+#options-simulator .opstra-cat-bear:hover {
+  background: var(--op-loss) !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="dark"] #options-simulator .opstra-cat-bear.active,
+html[data-theme="dark"] #options-simulator .opstra-cat-bear:hover {
+  color: #1c0508 !important;
+}
+
+#options-simulator .opstra-cat-neutral {
+  color: var(--op-accent) !important;
+  border: 1.5px solid var(--op-accent) !important;
+}
+
+#options-simulator .opstra-cat-neutral.active,
+#options-simulator .opstra-cat-neutral:hover {
+  background: var(--op-action) !important;
+  border-color: var(--op-action) !important;
+  color: var(--op-action-ink) !important;
+}
+
+#options-simulator .opstra-strat-cards {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: stretch;
+}
+
+#options-simulator .opstra-strat-card {
+  width: 98px !important;
+  min-height: 98px;
+  padding: 8px 6px !important;
+  background: var(--op-surface) !important;
+  border: 1px solid var(--op-border) !important;
+  border-radius: 5px !important;
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+
+#options-simulator .opstra-strat-card:hover {
+  border-color: var(--op-accent) !important;
+  background: var(--op-soft) !important;
+  transform: translateY(-1px);
+}
+
+#options-simulator .opstra-strat-svg {
+  width: 72px;
+  height: 52px;
+  display: block;
+}
+
+#options-simulator .opstra-strat-name {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--op-ink);
+  text-align: center;
+  line-height: 1.22;
 }
 
 /* ===== Middle Section (Hidden when 0 positions; 34% Positions / 66% Payoff-Greeks-P&L) ===== */
@@ -1446,31 +1791,50 @@ html[data-theme="dark"] #options-simulator .opstra-step-1d { background: #163d6e
 }
 
 #options-simulator dialog.opstra-dialog:has(.opstra-simple-ticket) {
-  width: 340px;
+  width: min(350px, calc(100vw - 24px));
+}
+
+#options-simulator dialog.opstra-dialog:has(.opstra-edit-form) {
+  width: min(440px, calc(100vw - 24px));
+}
+
+#options-simulator dialog.opstra-dialog:has(.opstra-exit-form) {
+  width: min(460px, calc(100vw - 24px));
 }
 
 #options-simulator .opstra-dialog > header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 14px 18px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--op-border);
 }
 
 #options-simulator .opstra-dialog h2 {
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 700;
   margin: 0;
   color: var(--op-ink);
 }
 
-#options-simulator .opstra-dialog > header button {
-  background: transparent !important;
-  color: var(--op-ink) !important;
-  border: 1px solid var(--op-border) !important;
-  padding: 4px 10px !important;
-  font-size: 18px !important;
+#options-simulator .opstra-dialog > header button,
+#options-simulator .opstra-dialog > header button.opstra-modal-x {
+  background: #d32f2f !important;
+  color: #ffffff !important;
+  border: 0 !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  font-size: 17px !important;
+  font-weight: 700 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+}
+
+#options-simulator .opstra-dialog > header button:hover {
+  filter: brightness(1.08);
 }
 
 #options-simulator .opstra-dialog-body {
@@ -1542,57 +1906,261 @@ html[data-theme="dark"] #options-simulator .opstra-step-1d { background: #163d6e
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
+}
+
+/* Exact Opstra Outlined Input Field (Enter Entry Price / EXIT POSITION boxes) */
+#options-simulator .opstra-outlined-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 1px solid var(--op-border);
+  border-radius: 4px;
+  padding: 10px 10px 7px;
+  box-sizing: border-box;
+  background: var(--op-surface);
+}
+
+#options-simulator .opstra-outlined-field > span {
+  position: absolute;
+  top: -7px;
+  left: 9px;
+  background: var(--op-surface);
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--op-muted);
+  letter-spacing: 0.02em;
+}
+
+#options-simulator .opstra-outlined-field > input {
+  width: 100% !important;
+  border: 0 !important;
+  padding: 2px 2px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: var(--op-ink) !important;
+  background: transparent !important;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+
+#options-simulator .opstra-outlined-field > input[readonly] {
+  color: var(--op-muted) !important;
 }
 
 #options-simulator .opstra-ticket-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
 }
 
-#options-simulator .opstra-ticket-row input {
-  width: 56px !important;
-  text-align: center;
-  border: 1px solid var(--op-border) !important;
-  padding: 6px 4px !important;
-  border-radius: 4px !important;
+#options-simulator .opstra-side-seg {
+  display: inline-flex;
+  border: 1px solid var(--op-border);
+  border-radius: 4px;
+  overflow: hidden;
 }
 
-#options-simulator .opstra-ticket-row [data-side] {
-  opacity: 0.5;
+#options-simulator .opstra-side-seg button {
   background: var(--op-soft) !important;
-  color: var(--op-ink) !important;
-  border: 1px solid var(--op-border) !important;
+  color: var(--op-muted) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 7px 14px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  cursor: pointer;
+  opacity: 0.72;
 }
 
-#options-simulator .opstra-ticket-row [data-side="1"].selected {
+#options-simulator .opstra-side-seg [data-side="1"].selected {
   opacity: 1;
   background: var(--op-gain) !important;
   color: #ffffff !important;
 }
 
-#options-simulator .opstra-ticket-row [data-side="-1"].selected {
+html[data-theme="dark"] #options-simulator .opstra-side-seg [data-side="1"].selected {
+  color: #03150e !important;
+}
+
+#options-simulator .opstra-side-seg [data-side="-1"].selected {
   opacity: 1;
   background: var(--op-loss) !important;
   color: #ffffff !important;
 }
 
-#options-simulator .opstra-simple-ticket label {
+html[data-theme="dark"] #options-simulator .opstra-side-seg [data-side="-1"].selected {
+  color: #1c0508 !important;
+}
+
+#options-simulator .opstra-dialog-body .opstra-stepper button {
+  background: var(--op-soft) !important;
+  color: var(--op-ink) !important;
+  border: 0 !important;
+  padding: 6px 10px !important;
+  font-size: 14px !important;
+}
+
+#options-simulator .opstra-dialog-body .opstra-stepper input {
+  width: 48px !important;
+  border: 0 !important;
+  border-inline: 1px solid var(--op-border) !important;
+  text-align: center;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  padding: 5px 2px !important;
+}
+
+#options-simulator .opstra-ticket-submit {
+  width: 100% !important;
+  padding: 9px 16px !important;
+  letter-spacing: 0.04em;
+}
+
+/* Exact Opstra Edit Position Modal */
+#options-simulator .opstra-edit-form {
   display: flex;
   flex-direction: column;
+  gap: 15px;
+}
+
+#options-simulator .opstra-edit-top {
+  display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#options-simulator .opstra-edit-top strong {
+  font-size: 13.5px;
+  color: var(--op-ink);
+}
+
+#options-simulator .opstra-underline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#options-simulator .opstra-underline-field > span {
+  font-size: 11px;
   color: var(--op-muted);
 }
 
-#options-simulator .opstra-simple-ticket label input {
-  width: 140px !important;
-  text-align: center;
-  border: 1px solid var(--op-border) !important;
-  padding: 7px 8px !important;
-  border-radius: 4px !important;
+#options-simulator .opstra-underline-field > :is(select, input) {
+  width: 100% !important;
+  border: 0 !important;
+  border-bottom: 1.5px solid var(--op-border) !important;
+  border-radius: 0 !important;
+  padding: 5px 2px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: var(--op-ink) !important;
+  background: transparent !important;
+}
+
+#options-simulator .opstra-underline-field > :is(select, input):focus {
+  border-bottom-color: var(--op-accent) !important;
+  outline: none;
+}
+
+#options-simulator .opstra-edit-lots-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--op-ink);
+}
+
+#options-simulator .opstra-edit-foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+#options-simulator .opstra-dialog-body .opstra-btn-close-red {
+  background: #d32f2f !important;
+  color: #ffffff !important;
+}
+
+/* Exact Opstra EXIT POSITION Modal */
+#options-simulator .opstra-exit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+#options-simulator .opstra-exit-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--op-ink);
+}
+
+#options-simulator .opstra-opp-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 3px;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+}
+
+#options-simulator .opstra-opp-badge.sell { background: #d32f2f; }
+#options-simulator .opstra-opp-badge.buy { background: #126744; }
+
+#options-simulator .opstra-exit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+#options-simulator .opstra-exit-lots {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#options-simulator .opstra-exit-lots small {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--op-muted);
+  letter-spacing: 0.02em;
+}
+
+#options-simulator .opstra-exit-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 4px;
+}
+
+#options-simulator .opstra-exit-ltp {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--op-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+#options-simulator .opstra-sl-details {
+  border-top: 1px solid var(--op-border-subtle);
+  padding-top: 10px;
+}
+
+#options-simulator .opstra-sl-details summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--op-muted);
+  cursor: pointer;
 }
 
 #options-simulator .opstra-saved-list {
@@ -1690,5 +2258,21 @@ html[data-theme="dark"] #options-simulator .opstra-step-1d { background: #163d6e
   }
   #options-simulator .opstra-quick-tab {
     display: none !important;
+  }
+  #options-simulator .opstra-cal-popover,
+  #options-simulator .opstra-cal-popover.opstra-cal-align-right {
+    left: 0;
+    right: auto;
+    width: min(290px, calc(100vw - 28px));
+  }
+  #options-simulator .opstra-strat-panel {
+    flex-direction: column;
+  }
+  #options-simulator .opstra-strat-cats {
+    width: 100%;
+    flex-direction: row;
+  }
+  #options-simulator .opstra-exit-grid {
+    grid-template-columns: 1fr;
   }
 }

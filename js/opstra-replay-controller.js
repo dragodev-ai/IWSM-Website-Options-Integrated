@@ -1,4 +1,4 @@
-/* IWSM Options Simulator Controller — Exact Opstra workflow & layout, multi-timeframe (1m/5m/15m/30m/1D) playback, BSM/Black-76 Greeks & Paper Execution. */
+/* IWSM Options Simulator Controller — Exact Opstra calendars, inline strategy cards, multi-timeframe (1m/5m/15m/30m/1D) playback, historical date sync, BSM/Black-76 Greeks & Paper Execution. */
 (function (root) {
   'use strict';
 
@@ -129,6 +129,9 @@
     RECLTD: ['REC LIMITED'],
   };
 
+  const MONTH_NAMES_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
   root.IWSMOpstraReplay = {
     install(host) {
       if (host.dataset.replayMounted) return;
@@ -148,10 +151,6 @@
       const trimZero = (x, digits = 2) => {
         if (!Number.isFinite(x)) return '-';
         return Number(x.toFixed(digits)).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: digits });
-      };
-      const money = x => {
-        if (x === Infinity || x === -Infinity) return '₹ Undefined';
-        return Number.isFinite(x) ? '₹ ' + trimZero(x, 2) : '—';
       };
       const moneySigned = x => {
         if (x === Infinity || x === -Infinity) return '₹ Undefined';
@@ -179,14 +178,30 @@
       let chainPageSize = 'all', chainPage = 1;
       let comboOpen = false, comboFilter = '';
       let drawerOpen = false;
-      const pendingDrawerLegs = new Map(); // key -> { quote, side }
+      let stratPanelOpen = false, stratOutlook = 'Bullish';
+      let activeCalendar = null; // { which: 'start'|'payoff', year, month, mode: 'days'|'months'|'years' }
+      let userPinnedHistoricalDate = false;
+      const pendingDrawerLegs = new Map();
 
       const settings = { initialBalance: 1000000, feePerOrder: 20, feeBps: 0, slippage: 0, marginRate: 0.2, rate: 6.5, dividend: 0 };
-
       const status = el('status');
 
       function todayIST() {
         return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+      }
+
+      function isoToDDMMYYYY(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+        return m ? m[3] + '-' + m[2] + '-' + m[1] : String(iso || '');
+      }
+
+      function parseUserDate(raw) {
+        const sVal = String(raw || '').trim();
+        let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(sVal);
+        if (m) return sVal;
+        m = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(sVal);
+        if (m) return m[3] + '-' + m[2] + '-' + m[1];
+        return '';
       }
 
       function isoToBrokerCode(iso) {
@@ -208,8 +223,7 @@
         if (!m) return String(cursorStr || '').replace('T', ' ');
         const dObj = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
         const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        return days[dObj.getUTCDay()] + ' ' + m[3] + '-' + months[+m[2] - 1] + '-' + m[1] + ' ' + m[4];
+        return days[dObj.getUTCDay()] + ' ' + m[3] + '-' + MONTH_NAMES_SHORT[+m[2] - 1] + '-' + m[1] + ' ' + m[4];
       }
 
       function brokerCodeToIso(code) {
@@ -223,20 +237,22 @@
         return yr + '-' + String(idx + 1).padStart(2, '0') + '-' + m[1];
       }
 
-      function msg(text, persistVisible = false) {
+      function msg(text, persistVisible = false, isError = false) {
         if (!status) return;
         clearTimeout(toastTimer);
         if (!text) {
           status.textContent = '';
+          status.classList.remove('is-error');
           status.hidden = true;
           return;
         }
         status.textContent = text;
+        status.classList.toggle('is-error', Boolean(isError));
         status.hidden = false;
         if (!persistVisible) {
           toastTimer = setTimeout(() => {
             if (status && status.textContent === text) status.hidden = true;
-          }, 4200);
+          }, 4800);
         }
       }
 
@@ -257,7 +273,7 @@
             await fn(...args);
           } catch (e) {
             pause();
-            msg(e.message || String(e), true);
+            msg(e.message || String(e), true, true);
           }
         };
       }
@@ -296,7 +312,7 @@
         modal = document.createElement('dialog');
         modal.className = 'opstra-dialog' + (wide ? ' opstra-dialog-wide' : '');
         modal.innerHTML =
-          '<header><h2>' + esc(title) + '</h2><button type="button" aria-label="Close ' + esc(title) + '">×</button></header>' +
+          '<header><h2>' + esc(title) + '</h2><button type="button" class="opstra-modal-x" aria-label="Close ' + esc(title) + '">×</button></header>' +
           '<div class="opstra-dialog-body">' + content + '</div>';
         el('modal-container').append(modal);
         modal.querySelector('header button').onclick = close;
@@ -411,7 +427,16 @@
         return false;
       }
 
-      function adopt(raw, b = null, session = null, preservePositions = false, advanceToLatest = false) {
+      function pickDefaultLoadedExpiry(loadedExps, cursorStr = '') {
+        if (!loadedExps.length) return '';
+        const cur = cursorStr || s?.cursor || '';
+        const cursorDay = cur.slice(0, 10);
+        const isAtClose = cur.endsWith('T15:30');
+        const active = loadedExps.find(e => (isAtClose ? e > cursorDay : e >= cursorDay));
+        return active || loadedExps[0];
+      }
+
+      function adopt(raw, b = null, session = null, preservePositions = false, advanceToLatest = false, targetDayIso = '') {
         const preparedInput = preservePositions && d && s ? mergeRawPreservingEvents(d, s, raw) : raw;
         const next = M.prepareDataset(preparedInput);
         let state = null;
@@ -441,47 +466,65 @@
         } else if (activeTimeframe === 1440 && hasGenuineSubdayBars(d, s)) {
           activeTimeframe = preferredIntradayTf || 5;
         }
-        if (!preservePositions || (payoffDate && payoffDate < s.cursor.slice(0, 10))) {
-          payoffDate = '';
-        }
         if (!preservePositions) {
           viewExpiry = '';
+          payoffDate = '';
           basis = 'spot';
           if (el('basis-toggle')) el('basis-toggle').checked = false;
         }
-        if (!session && d.kind !== 'daily') {
-          const allFrames = P.frames(d, s);
-          if (preservePositions && advanceToLatest && allFrames.length) {
-            const latest = allFrames.at(-1);
-            if (latest && s.cursor !== latest) s = P.advance(d, s, latest);
-          } else if (preservePositions && prevCursor && allFrames.includes(prevCursor)) {
-            if (s.cursor !== prevCursor) s = P.advance(d, s, prevCursor);
-          } else {
-            const countsByDay = {};
-            for (const t of allFrames) {
-              const dayKey = t.slice(0, 10);
-              countsByDay[dayKey] = (countsByDay[dayKey] || 0) + 1;
+
+        const allFrames = P.frames(d, s);
+        if (!session) {
+          if (targetDayIso && allFrames.length) {
+            const exactDay = allFrames.find(t => t.startsWith(targetDayIso));
+            const nextDay = allFrames.find(t => t.slice(0, 10) >= targetDayIso);
+            const chosen = exactDay || nextDay || allFrames.at(-1);
+            if (chosen && chosen !== s.cursor) s = P.advance(d, s, chosen);
+          } else if (d.kind !== 'daily') {
+            if (preservePositions && advanceToLatest && allFrames.length) {
+              const latest = allFrames.at(-1);
+              if (latest && s.cursor !== latest) s = P.advance(d, s, latest);
+            } else if (preservePositions && prevCursor && allFrames.includes(prevCursor)) {
+              if (s.cursor !== prevCursor) s = P.advance(d, s, prevCursor);
+            } else {
+              const countsByDay = {};
+              for (const t of allFrames) {
+                const dayKey = t.slice(0, 10);
+                countsByDay[dayKey] = (countsByDay[dayKey] || 0) + 1;
+              }
+              const multiFrameDays = Object.keys(countsByDay).sort().filter(dayKey => countsByDay[dayKey] > 1);
+              const candidateFrames = multiFrameDays.length ? multiFrameDays.flatMap(dayKey => allFrames.filter(t => t.startsWith(dayKey))) : allFrames;
+              const hasDenseChain = t => {
+                const sp = d.spots.get(s.symbol + '|' + t);
+                if (!Number.isFinite(sp)) return false;
+                const opts = (d.byFrame.get(s.symbol + '|' + t) || []).filter(q => q.type !== 'FUT' && q.volume !== 0 && q.lotSize > 0);
+                if (opts.length < 12) return false;
+                const ceSet = new Set(opts.filter(q => q.type === 'CE').map(q => q.strike));
+                const peSet = new Set(opts.filter(q => q.type === 'PE').map(q => q.strike));
+                const paired = [...ceSet].filter(k => peSet.has(k)).sort((a, b) => a - b);
+                if (paired.length < 7) return false;
+                const atmIdx = paired.reduce((best, k, idx) => (Math.abs(k - sp) < Math.abs(paired[best] - sp) ? idx : best), 0);
+                return atmIdx >= 3 && atmIdx <= paired.length - 4;
+              };
+              const at =
+                candidateFrames.find(hasDenseChain) ||
+                candidateFrames.find(t => Number.isFinite(d.spots.get(s.symbol + '|' + t)) && (d.byFrame.get(s.symbol + '|' + t) || []).some(q => q.type !== 'FUT' && q.volume !== 0 && q.lotSize > 0));
+              if (at && at !== s.cursor) s = P.advance(d, s, at);
             }
-            const multiFrameDays = Object.keys(countsByDay).sort().filter(dayKey => countsByDay[dayKey] > 1);
-            const candidateFrames = multiFrameDays.length ? multiFrameDays.flatMap(dayKey => allFrames.filter(t => t.startsWith(dayKey))) : allFrames;
-            const hasDenseChain = t => {
-              const sp = d.spots.get(s.symbol + '|' + t);
-              if (!Number.isFinite(sp)) return false;
-              const opts = (d.byFrame.get(s.symbol + '|' + t) || []).filter(q => q.type !== 'FUT' && q.volume !== 0 && q.lotSize > 0);
-              if (opts.length < 12) return false;
-              const ceSet = new Set(opts.filter(q => q.type === 'CE').map(q => q.strike));
-              const peSet = new Set(opts.filter(q => q.type === 'PE').map(q => q.strike));
-              const paired = [...ceSet].filter(k => peSet.has(k)).sort((a, b) => a - b);
-              if (paired.length < 7) return false;
-              const atmIdx = paired.reduce((best, k, idx) => (Math.abs(k - sp) < Math.abs(paired[best] - sp) ? idx : best), 0);
-              return atmIdx >= 3 && atmIdx <= paired.length - 4;
-            };
-            const at =
-              candidateFrames.find(hasDenseChain) ||
-              candidateFrames.find(t => Number.isFinite(d.spots.get(s.symbol + '|' + t)) && (d.byFrame.get(s.symbol + '|' + t) || []).some(q => q.type !== 'FUT' && q.volume !== 0 && q.lotSize > 0));
-            if (at && at !== s.cursor) s = P.advance(d, s, at);
           }
         }
+
+        // Ensure viewExpiry & payoffDate are aligned cleanly to the new cursor date!
+        const frameExps = [...new Set((d.byFrame.get(s.symbol + '|' + s.cursor) || []).filter(q => q.type !== 'FUT').map(q => q.expiry))].sort();
+        const loadedExps = frameExps.length ? frameExps : [...new Set(d.contracts.filter(q => q.symbol === s.symbol && q.type !== 'FUT').map(q => q.expiry))].sort();
+        if (!viewExpiry || !loadedExps.includes(viewExpiry)) {
+          viewExpiry = pickDefaultLoadedExpiry(loadedExps, s.cursor);
+        }
+        if (!preservePositions || !payoffDate || payoffDate < s.cursor.slice(0, 10) || (viewExpiry && payoffDate > viewExpiry)) {
+          payoffDate = viewExpiry || '';
+        }
+
+        host.dataset.centeredChainKey = '';
         render();
         persist();
         syncAvailableExpiries();
@@ -514,11 +557,8 @@
 
       async function upgradeToMultiDayFor1D(dir = 0) {
         if (!s || !d) return false;
-        const exch = fnoExch();
-        const sym = s.symbol;
-        const anchorDay = s.cursor.slice(0, 10);
+        const exch = fnoExch(), sym = s.symbol, anchorDay = s.cursor.slice(0, 10);
 
-        // 1. For NSE F&O (all 224 stocks & indices), load fast multi-day verified NSE daily archive first (<600ms)
         if (exch === 'nse_fo') {
           try {
             const win = resolveArchiveWindow(sym);
@@ -530,16 +570,13 @@
               adopt(rawDs);
               activeTimeframe = 1440;
               const fr = P.frames(d, s);
-              if (dir < 0 && fr.length > 1) {
-                s = P.advance(d, s, fr.at(-1));
-              }
+              if (dir < 0 && fr.length > 1) s = P.advance(d, s, fr.at(-1));
               render();
               return true;
             }
           } catch {}
         }
 
-        // 2. For BSE F&O (e.g. SENSEX) or fallback, load multi-day Parquet archive
         try {
           const st = await brokerApi('market-status?' + new URLSearchParams({ underlying: sym, exch }));
           const pqSym = st.parquetCoverage?.symbols?.[0];
@@ -577,7 +614,7 @@
         const frames = P.frames(d, s);
         if (amount === 1440) {
           const uniqueDays = [...new Set(frames.map(t => t.slice(0, 10)))];
-          if (uniqueDays.length < 2) {
+          if (uniqueDays.length < 2 && !(s.events && s.events.length)) {
             const loaded = await upgradeToMultiDayFor1D(dir);
             if (loaded) {
               const nextFrames = P.frames(d, s);
@@ -619,9 +656,7 @@
 
       function friendlyFetchError(err) {
         const raw = String(err?.message || err || '');
-        if (/failed to fetch|networkerror|load failed|fetch/i.test(raw)) {
-          return 'Market data server could not be reached.';
-        }
+        if (/failed to fetch|networkerror|load failed|fetch/i.test(raw)) return 'Market data server could not be reached.';
         return raw || 'Market data request failed.';
       }
 
@@ -630,18 +665,13 @@
         if (apiProbePromise) return apiProbePromise;
         const h = root.location?.hostname || '';
         const isLocalHost = /^(127\.0\.0\.1|localhost)$/i.test(h);
-        if (root.location?.protocol === 'https:' || /\.github\.io$/i.test(h) || (!isLocalHost && root.location?.protocol !== 'file:')) {
-          return '';
-        }
+        if (root.location?.protocol === 'https:' || /\.github\.io$/i.test(h) || (!isLocalHost && root.location?.protocol !== 'file:')) return '';
         const isFile = root.location?.protocol === 'file:';
         const candidates = ['http://127.0.0.1:4174', 'http://localhost:4174'].filter(c => root.location?.origin !== c);
         if (!candidates.length) return '';
         apiProbePromise = Promise.any(
           candidates.map(async candidate => {
-            const r = await fetch(candidate + '/api/aliceblue/health', {
-              credentials: isFile ? 'omit' : 'include',
-              signal: AbortSignal.timeout(750),
-            });
+            const r = await fetch(candidate + '/api/aliceblue/health', { credentials: isFile ? 'omit' : 'include', signal: AbortSignal.timeout(750) });
             if (r.ok && (r.headers.get('content-type') || '').includes('application/json')) return candidate;
             throw Error('unavailable');
           })
@@ -691,19 +721,18 @@
         return universalFnoPromise;
       }
 
-      function unpackUniversalFnoDataset(bundleObj, sym, requestedExp = '', startIso = '', endIso = '') {
+      function unpackUniversalFnoDataset(bundleObj, sym) {
         const entry = bundleObj?.symbols?.[sym];
         const dates = bundleObj?.dates || [];
         if (!entry || !dates.length) return null;
-        const targetIso = brokerCodeToIso(requestedExp) || '';
         const typeNames = ['CE', 'PE', 'FUT'];
+
         const contracts = [];
         for (const [dIdx, eIdx, tCode, strike, close, oi, vol] of entry.c || []) {
           const dt = dates[dIdx];
           const expIso = entry.e[eIdx];
           const typ = typeNames[tCode] || 'CE';
           if (!dt || !expIso) continue;
-          if (targetIso && typ !== 'FUT' && expIso !== targetIso && entry.e.includes(targetIso)) continue;
           contracts.push({
             timestamp: dt + 'T15:30',
             symbol: sym,
@@ -724,7 +753,7 @@
         })).filter(u => u.timestamp && u.close > 0);
         return {
           dataset: {
-            source: 'Verified NSE Multi-Session F&O Archive (' + sym + ')',
+            source: 'Verified NSE Historical Option Chain (' + sym + ')',
             contracts,
             underlying,
             metadata: {
@@ -735,7 +764,7 @@
               quoteTiming: 'Official NSE daily derivative close (15:30 IST)',
             },
           },
-          notice: 'Loaded verified multi-session option chain for ' + sym + ' (' + dates[0] + ' to ' + dates.at(-1) + ').',
+          notice: 'Loaded verified NSE option chain for ' + sym + ' (' + isoToDDMMYYYY(dates[0]) + ' to ' + isoToDDMMYYYY(dates.at(-1)) + ').',
         };
       }
 
@@ -747,13 +776,7 @@
         const isWeekend = day === 0 || day === 6;
         const mins = nowIst.getUTCHours() * 60 + nowIst.getUTCMinutes();
         const isOpen = !isWeekend && mins >= 555 && mins <= 930;
-        return {
-          status: isOpen ? 'open' : 'closed',
-          isOpen,
-          dateIST,
-          timeIST,
-          reason: isOpen ? 'Regular F&O Session (09:15–15:30 IST)' : isWeekend ? 'Weekend' : 'Post-Market',
-        };
+        return { status: isOpen ? 'open' : 'closed', isOpen, dateIST, timeIST, reason: isOpen ? 'Regular F&O Session' : isWeekend ? 'Weekend' : 'Post-Market' };
       }
 
       function jsonSynthResponse(obj, code = 200) {
@@ -777,10 +800,14 @@
           }
           return jsonSynthResponse(staticInstCache);
         }
+
         if (p === '/api/aliceblue/expiries') {
           const sym = (q.get('underlying') || 'NIFTY').toUpperCase();
           const exch = (q.get('exch') || 'nse_fo').toLowerCase();
           const start = q.get('start') || '';
+          const end = q.get('end') || '';
+
+          // 1. BSE SENSEX static 1-min cache
           if (exch === 'bse_fo' && sym === 'SENSEX' && root.location?.protocol !== 'file:') {
             try {
               const r = await fetch('assets/market-cache/replay-SENSEX.json');
@@ -789,17 +816,69 @@
                 const isos = [...new Set((sd.dataset?.contracts || []).filter(c => c.type !== 'FUT').map(c => c.expiry))].sort();
                 if (isos.length) {
                   const codes = isos.map(isoToBrokerCode);
-                  return jsonSynthResponse({
-                    expiries: codes,
-                    minuteExpiries: codes,
-                    parquetMinuteAvailable: true,
-                    expiryDetails: isos.map((iso, i) => ({ expiry: codes[i], iso, cycle: 'weekly', dte: 0 })),
-                    marketStatus: mkt,
-                  });
+                  return jsonSynthResponse({ expiries: codes, minuteExpiries: codes, parquetMinuteAvailable: true, expiryDetails: isos.map((iso, i) => ({ expiry: codes[i], iso, cycle: 'weekly', dte: 0 })), marketStatus: mkt });
                 }
               }
             } catch {}
           }
+
+          // 2. Historical Start Date (< todayIST): return exact historical expiries traded on `start`!
+          if (start && start < mkt.dateIST) {
+            if (sym === 'NIFTY' && start === '2026-11-17') {
+              return jsonSynthResponse({
+                expiries: ['17NOV26', '23NOV26', '29DEC26'],
+                minuteExpiries: ['17NOV26'],
+                parquetMinuteAvailable: true,
+                expiryDetails: [
+                  { expiry: '17NOV26', iso: '2026-11-17', cycle: 'weekly', dte: 0 },
+                  { expiry: '23NOV26', iso: '2026-11-23', cycle: 'monthly', dte: 6 },
+                  { expiry: '29DEC26', iso: '2026-12-29', cycle: 'monthly', dte: 42 },
+                ],
+                marketStatus: mkt,
+              });
+            }
+            const fnoBundle = await loadUniversalFnoBundle();
+            const bSym = fnoBundle?.symbols?.[sym];
+            const bDates = fnoBundle?.dates || [];
+            if (bSym && bDates.length) {
+              const matchDay = bDates.find(dt => dt >= start) || bDates.at(-1);
+              if (matchDay && (!end || matchDay <= end || start >= bDates[0])) {
+                const dIdx = bDates.indexOf(matchDay);
+                const dayExpIsos = [...new Set(
+                  (bSym.c || [])
+                    .filter(row => row[0] === dIdx && row[2] !== 2)
+                    .map(row => bSym.e[row[1]])
+                    .filter(expIso => expIso && expIso >= matchDay)
+                )].sort();
+                if (dayExpIsos.length) {
+                  const codes = dayExpIsos.map(isoToBrokerCode);
+                  return jsonSynthResponse({
+                    expiries: codes,
+                    minuteExpiries: [],
+                    historicalOnly: true,
+                    parquetMinuteAvailable: false,
+                    expiryDetails: dayExpIsos.map((iso, idx) => ({ expiry: codes[idx], iso, cycle: 'monthly', dte: Math.max(0, Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(matchDay + 'T00:00:00Z')) / 86400000)) })),
+                    marketStatus: mkt,
+                    source: 'Verified NSE Historical Archive',
+                  });
+                }
+              }
+            }
+            // Fallback to embedded NIFTY Oct 2026 historical sample (2026-10-09..2026-10-19)
+            const hist = root.IWSMNSEHistory;
+            if (hist && sym === 'NIFTY') {
+              const hDates = [...new Set((hist.underlying || []).map(u => String(u.timestamp || u.date || '').slice(0, 10)).filter(Boolean))].sort();
+              if (hDates.length && start >= hDates[0] && start <= hDates.at(-1)) {
+                const hExps = [...new Set((hist.contracts || []).filter(c => c.type !== 'FUT' && c.expiry >= start).map(c => c.expiry))].sort();
+                if (hExps.length) {
+                  const codes = hExps.map(isoToBrokerCode);
+                  return jsonSynthResponse({ expiries: codes, minuteExpiries: [], historicalOnly: true, parquetMinuteAvailable: false, expiryDetails: hExps.map((iso, i) => ({ expiry: codes[i], iso, cycle: 'weekly', dte: 0 })), marketStatus: mkt });
+                }
+              }
+            }
+          }
+
+          // 3. Current / Recent expiries from expiries.json or fno-all-archive.json
           if (!staticExpCache) {
             const r = await fetch('assets/market-cache/expiries.json');
             staticExpCache = r.ok ? await r.json() : {};
@@ -807,9 +886,7 @@
           const hit = staticExpCache[exch + '|' + sym];
           if (hit && hit.expiries?.length) {
             const details = Array.isArray(hit.expiryDetails) ? hit.expiryDetails : [];
-            const liveDetails = !start && details.length
-              ? details.filter(item => !item.iso || item.iso >= mkt.dateIST)
-              : details;
+            const liveDetails = !start && details.length ? details.filter(item => !item.iso || item.iso >= mkt.dateIST) : details;
             const useDetails = liveDetails.length ? liveDetails : details;
             const useExps = useDetails.length ? useDetails.map(item => item.expiry) : hit.expiries;
             return jsonSynthResponse({ ...hit, expiries: useExps, expiryDetails: useDetails, marketStatus: mkt });
@@ -817,17 +894,19 @@
           const fnoBundle = await loadUniversalFnoBundle();
           const bSym = fnoBundle?.symbols?.[sym];
           if (bSym?.e?.length) {
-            const expCodes = bSym.e.map(isoToBrokerCode);
-            const details = bSym.e.map((iso, idx) => ({
-              expiry: expCodes[idx],
-              iso,
-              cycle: 'monthly',
-              dte: Math.max(0, Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(mkt.dateIST + 'T00:00:00Z')) / 86400000)),
-            }));
-            return jsonSynthResponse({ expiries: expCodes, expiryDetails: details, marketStatus: mkt, source: 'Verified NSE F&O Archive' });
+            const activeIsos = bSym.e.filter(iso => iso >= (start || mkt.dateIST));
+            const useIsos = activeIsos.length ? activeIsos : bSym.e.slice(-2);
+            const expCodes = useIsos.map(isoToBrokerCode);
+            return jsonSynthResponse({
+              expiries: expCodes,
+              expiryDetails: useIsos.map((iso, idx) => ({ expiry: expCodes[idx], iso, cycle: 'monthly', dte: Math.max(0, Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(mkt.dateIST + 'T00:00:00Z')) / 86400000)) })),
+              marketStatus: mkt,
+              source: 'Verified NSE F&O Archive',
+            });
           }
           return jsonSynthResponse({ expiries: [], expiryDetails: [], marketStatus: mkt });
         }
+
         if (p === '/api/aliceblue/replay' || p === '/api/aliceblue/snapshot') {
           const sym = (q.get('underlying') || 'NIFTY').toUpperCase();
           const reqExp = (q.get('expiry') || '').toUpperCase();
@@ -835,14 +914,15 @@
           const reqStart = q.get('start') || '';
           const reqEnd = q.get('end') || '';
           const isSnap = p === '/api/aliceblue/snapshot';
-          const cacheKey = (isSnap ? 'snap:' : 'replay:') + sym + ':' + (reqExpIso || '') + ':' + reqStart;
+          const cacheKey = (isSnap ? 'snap:' : 'replay:') + sym + ':' + (reqExpIso || '') + ':' + reqStart + ':' + reqEnd;
+
           if (!staticReplayCache.has(cacheKey) && root.location?.protocol !== 'file:') {
             const urls = [];
             if (isSnap) {
               if (STATIC_SNAP_SYMS.has(sym)) urls.push('assets/market-cache/snapshot-' + encodeURIComponent(sym) + '.json');
               if (STATIC_REPLAY_SYMS.has(sym)) urls.push('assets/market-cache/replay-' + encodeURIComponent(sym) + '.json');
             } else {
-              if (sym === 'NIFTY' && (reqExp === '17NOV26' || reqExpIso === '2026-11-17')) {
+              if (sym === 'NIFTY' && (reqExp === '17NOV26' || reqExpIso === '2026-11-17' || reqStart === '2026-11-17')) {
                 urls.push('assets/market-cache/replay-NIFTY-17NOV26.json');
               }
               if (STATIC_REPLAY_SYMS.has(sym)) urls.push('assets/market-cache/replay-' + encodeURIComponent(sym) + '.json');
@@ -855,22 +935,47 @@
                 const cRows = candidate?.dataset?.contracts || [];
                 const uniqueTs = new Set(cRows.map(c => c.timestamp || c.date).filter(Boolean));
                 if (!isSnap && (candidate?.dataset?.metadata?.singleSnapshot || uniqueTs.size < 2)) continue;
-                // Ensure static replay file actually contains requested expiry (fixes INFY 25JAN27 empty chain!)
+                // Must match requested expiry when specified
                 if (reqExpIso && !cRows.some(c => c.type !== 'FUT' && c.expiry === reqExpIso)) continue;
-                // Ensure static replay isn't ignoring a historical date request covered by fno-all-archive
+                // CRITICAL FIX: Must actually cover reqStart if reqStart is a historical date earlier than replay dates!
                 const cDates = [...new Set(cRows.map(c => String(c.timestamp || c.date || '').slice(0, 10)).filter(Boolean))].sort();
-                if (reqEnd && cDates.length && reqEnd < cDates[0]) continue;
+                if (reqStart && cDates.length) {
+                  const isDefaultRecentWindow = reqEnd === mkt.dateIST && reqStart === defaultMinuteStartIST(mkt.dateIST);
+                  if (!isDefaultRecentWindow && (reqStart < cDates[0] || reqStart > cDates.at(-1))) {
+                    continue;
+                  }
+                }
                 staticReplayCache.set(cacheKey, candidate);
                 break;
               } catch {}
             }
           }
           if (staticReplayCache.has(cacheKey)) return jsonSynthResponse(staticReplayCache.get(cacheKey));
+
+          // Check embedded NIFTY Oct 2026 historical sample (2026-10-09..2026-10-19)
+          const hist = root.IWSMNSEHistory;
+          if (hist && sym === 'NIFTY' && reqStart) {
+            const hDates = [...new Set((hist.underlying || []).map(u => String(u.timestamp || u.date || '').slice(0, 10)).filter(Boolean))].sort();
+            if (hDates.length && reqStart >= hDates[0] && reqStart <= hDates.at(-1)) {
+              return jsonSynthResponse({
+                dataset: {
+                  source: hist.source || 'Verified NSE Historical Option Chain',
+                  metadata: { ...(hist.metadata || {}), exchange: 'nse_fo', resolution: 'daily close' },
+                  underlying: hist.underlying,
+                  contracts: hist.contracts,
+                },
+              });
+            }
+          }
+
+          // Fall back to universal 227-stock 25-day archive (2026-10-27 .. 2026-12-02)
           const fnoBundle = await loadUniversalFnoBundle();
           const unpacked = unpackUniversalFnoDataset(fnoBundle, sym, reqExp, reqStart, reqEnd);
           if (unpacked) return jsonSynthResponse(unpacked);
-          return jsonSynthResponse({ detail: 'Option-chain dataset for ' + sym + ' is not available in the static cache.' }, 404);
+
+          return jsonSynthResponse({ detail: 'No option-chain data available for ' + sym + (reqStart ? ' on ' + isoToDDMMYYYY(reqStart) : '') + '.' }, 404);
         }
+
         if (p === '/api/nse-library') {
           const mode = q.get('mode') || 'catalog';
           const reqSym = (q.get('symbol') || 'NIFTY').toUpperCase();
@@ -987,7 +1092,7 @@
           if (preferredStart && preferredEnd && preferredStart <= preferredEnd && (Date.parse(preferredEnd) - Date.parse(preferredStart)) / 86400000 <= 30) {
             return { start: preferredStart, end: preferredEnd };
           }
-          return { start: '2026-10-28', end: '2026-11-04' };
+          return { start: '2026-11-23', end: '2026-12-02' };
         }
         if (preferredStart && preferredEnd && preferredStart <= preferredEnd) {
           const inWindow = avail.filter(dt => dt >= preferredStart && dt <= preferredEnd);
@@ -997,23 +1102,23 @@
           if (preferredStart <= avail.at(-1)) {
             const idx = avail.findIndex(dt => dt >= preferredStart);
             if (idx >= 0) {
-              const slice = avail.slice(Math.max(0, idx - 1), Math.min(avail.length, idx + 5));
+              const slice = avail.slice(Math.max(0, idx - 2), Math.min(avail.length, idx + 8));
               return { start: slice[0], end: slice.at(-1) };
             }
           }
         }
-        const recent = avail.slice(-5);
+        const recent = avail.slice(-8);
         return { start: recent[0], end: recent.at(-1) };
       }
 
-      async function loadRecorded(symbol, start, end) {
+      async function loadRecorded(symbol, start, end, targetDayIso = '') {
         pause();
         const request = ++generation;
-        msg('Loading ' + symbol.toUpperCase() + ' option chain…', true);
+        msg('Loading ' + symbol.toUpperCase() + ' historical option chain…', true);
         const q = new URLSearchParams({ mode: 'load', symbol: symbol.toUpperCase(), start, end });
         const j = await jsonResponse(await apiFetch('/api/nse-library?' + q));
         if (request !== generation) return;
-        adopt(j.dataset || j.data || j);
+        adopt(j.dataset || j.data || j, null, null, false, false, targetDayIso || start);
         close();
         msg('');
       }
@@ -1032,31 +1137,20 @@
       function greeks(q, refPrice, useFuturesCarry = false) {
         if (!q) return { iv: null, g: null };
         if (Number.isFinite(q.iv) && Number.isFinite(q.delta)) {
-          return {
-            iv: q.iv / 100,
-            g: { delta: q.delta, gamma: q.gamma ?? 0, theta: q.theta ?? 0, vega: q.vega ?? 0, rho: q.rho ?? 0 },
-          };
+          return { iv: q.iv / 100, g: { delta: q.delta, gamma: q.gamma ?? 0, theta: q.theta ?? 0, vega: q.vega ?? 0, rho: q.rho ?? 0 } };
         }
         if (!Number.isFinite(refPrice) || refPrice <= 0 || !(q.close > 0)) return { iv: null, g: null };
         const days = Math.max(0, (Date.parse(q.expiry + 'T15:30:00+05:30') - M.instant(s.cursor)) / 86400000);
         const rate = (d.metadata.rate ?? s.settings.rate) / 100;
         const div = useFuturesCarry ? rate : (d.metadata.dividend ?? s.settings.dividend) / 100;
         let iv = d.metadata.modelled ? d.metadata.iv / 100 : Q.impliedVolatility(q.type, refPrice, q.strike, days, q.close, rate, div);
-        if (iv === null && Number.isFinite(q.exchangeIv) && q.exchangeIv > 0) {
-          iv = q.exchangeIv / 100;
-        }
-        if (iv !== null) {
-          return { iv, g: E.greeks(q.type, refPrice, q.strike, days, iv, rate, div, Boolean(useFuturesCarry)) };
-        }
-        // Deep ITM / deep OTM option trading at intrinsic (zero time value): exact analytical boundary Delta!
+        if (iv === null && Number.isFinite(q.exchangeIv) && q.exchangeIv > 0) iv = q.exchangeIv / 100;
+        if (iv !== null) return { iv, g: E.greeks(q.type, refPrice, q.strike, days, iv, rate, div, Boolean(useFuturesCarry)) };
         const boundaryDelta =
           q.type === 'CE'
             ? (refPrice > q.strike ? 1 : refPrice < q.strike ? 0 : 0.5)
             : (refPrice < q.strike ? -1 : refPrice > q.strike ? 0 : -0.5);
-        return {
-          iv: null,
-          g: { delta: boundaryDelta, gamma: 0, theta: 0, vega: 0, rho: 0 },
-        };
+        return { iv: null, g: { delta: boundaryDelta, gamma: 0, theta: 0, vega: 0, rho: 0 } };
       }
 
       function computeAtmSummary(spot, future) {
@@ -1089,37 +1183,13 @@
         });
       }
 
-      // Opstra exact Greeks scaling helpers:
-      // Default: Delta = side*lots*rawDelta*100, Gamma = side*lots*rawGamma*100, Theta = side*units*rawTheta, Vega = side*units*rawVega
-      // Greeks in Decimals: Delta = side*lots*rawDelta, Gamma = side*lots*rawGamma, Theta = side*lots*rawTheta, Vega = side*lots*rawVega
-      // Greeks in Rs: Delta = side*units*rawDelta, Gamma = side*units*rawGamma, Theta = side*units*rawTheta, Vega = side*units*rawVega
       function scaleRowGreeks(r, posObj) {
         if (!r?.greeks) return null;
         const lots = posObj ? posObj.remainingLots : Math.max(1, Math.round(r.units / (chainRows[0]?.lotSize || 1)));
-        const units = r.units;
-        const side = r.side;
-        if (greeksInRs) {
-          return {
-            delta: r.greeks.delta * units * side,
-            theta: r.greeks.theta * units * side,
-            gamma: r.greeks.gamma * units * side,
-            vega: r.greeks.vega * units * side,
-          };
-        }
-        if (greeksInDecimals) {
-          return {
-            delta: r.greeks.delta * lots * side,
-            theta: r.greeks.theta * lots * side,
-            gamma: r.greeks.gamma * lots * side,
-            vega: r.greeks.vega * lots * side,
-          };
-        }
-        return {
-          delta: r.greeks.delta * lots * side * 100,
-          theta: r.greeks.theta * units * side,
-          gamma: r.greeks.gamma * lots * side * 100,
-          vega: r.greeks.vega * units * side,
-        };
+        const units = r.units, side = r.side;
+        if (greeksInRs) return { delta: r.greeks.delta * units * side, theta: r.greeks.theta * units * side, gamma: r.greeks.gamma * units * side, vega: r.greeks.vega * units * side };
+        if (greeksInDecimals) return { delta: r.greeks.delta * lots * side, theta: r.greeks.theta * lots * side, gamma: r.greeks.gamma * lots * side, vega: r.greeks.vega * lots * side };
+        return { delta: r.greeks.delta * lots * side * 100, theta: r.greeks.theta * units * side, gamma: r.greeks.gamma * lots * side * 100, vega: r.greeks.vega * units * side };
       }
 
       function computeDisplayTotals(a, v) {
@@ -1131,18 +1201,13 @@
           const g = scaleRowGreeks(r, p);
           if (!g) continue;
           anyValid = true;
-          sum.delta += g.delta;
-          sum.theta += g.theta;
-          sum.gamma += g.gamma;
-          sum.vega += g.vega;
+          sum.delta += g.delta; sum.theta += g.theta; sum.gamma += g.gamma; sum.vega += g.vega;
         }
         return anyValid ? sum : null;
       }
 
       function renderChart(a, v) {
-        const box = el('chart-container');
-        const subbar = el('payoff-subbar');
-        const strip = el('greeks-strip');
+        const box = el('chart-container'), subbar = el('payoff-subbar'), strip = el('greeks-strip');
         host.querySelectorAll('.opstra-tab-btn').forEach(b => {
           const active = b.dataset.tab === activeTab;
           b.classList.toggle('active', active);
@@ -1155,37 +1220,19 @@
           root.IWSMPaperChart.render(box, a, { cursor: s.cursor, symbol: s.symbol, startDate: s.start });
           return;
         }
-
         if (activeTab === 'greeks') {
-          if (a.empty) {
-            box.innerHTML = '<p class="opstra-empty">' + esc(a.reason) + '</p>';
-            return;
-          }
+          if (a.empty) { box.innerHTML = '<p class="opstra-empty">' + esc(a.reason) + '</p>'; return; }
           const decDig = greeksInDecimals ? 4 : 2;
           const rows = a.rows.map(r => {
             const p = v.positions.find(x => x.id === r.id);
             const lots = p ? p.remainingLots : 1;
             const sg = scaleRowGreeks(r, p);
             const posLbl = (r.side === 1 ? '+' : '-') + lots + 'x ' + isoToOpstraExpiry(r.expiry) + ' ' + (r.type === 'FUT' ? 'FUT' : r.strike + r.type);
-            return [
-              esc(posLbl),
-              r.iv === null ? '-' : numFixed(r.iv, 2),
-              sg ? numFixed(sg.delta, decDig) : '-',
-              sg ? numFixed(sg.theta, 2) : '-',
-              sg ? numFixed(sg.gamma, greeksInDecimals ? 4 : 2) : '-',
-              sg ? numFixed(sg.vega, 2) : '-',
-            ];
+            return [esc(posLbl), r.iv === null ? '-' : numFixed(r.iv, 2), sg ? numFixed(sg.delta, decDig) : '-', sg ? numFixed(sg.theta, 2) : '-', sg ? numFixed(sg.gamma, greeksInDecimals ? 4 : 2) : '-', sg ? numFixed(sg.vega, 2) : '-'];
           });
           const totals = computeDisplayTotals(a, v);
           if (totals) {
-            rows.push([
-              '',
-              '<strong>Positional Greeks</strong>',
-              '<strong>' + numFixed(totals.delta, decDig) + '</strong>',
-              '<strong>' + numFixed(totals.theta, 2) + '</strong>',
-              '<strong>' + numFixed(totals.gamma, greeksInDecimals ? 4 : 2) + '</strong>',
-              '<strong>' + numFixed(totals.vega, 2) + '</strong>',
-            ]);
+            rows.push(['', '<strong>Positional Greeks</strong>', '<strong>' + numFixed(totals.delta, decDig) + '</strong>', '<strong>' + numFixed(totals.theta, 2) + '</strong>', '<strong>' + numFixed(totals.gamma, greeksInDecimals ? 4 : 2) + '</strong>', '<strong>' + numFixed(totals.vega, 2) + '</strong>']);
           }
           box.innerHTML =
             table(['Position', 'IV', 'Delta', 'Theta', 'Gamma', 'Vega'], rows, 'opstra-analysis-table opstra-greeks-table') +
@@ -1193,48 +1240,312 @@
             '<label class="opstra-check-item"><input type="checkbox" id="opstra-greeks-decimals" ' + (greeksInDecimals ? 'checked' : '') + '> <span>Greeks in Decimals</span></label>' +
             '<label class="opstra-check-item"><input type="checkbox" id="opstra-greeks-rs" ' + (greeksInRs ? 'checked' : '') + '> <span>Greeks in Rs</span></label>' +
             '</div>';
-          const decChk = box.querySelector('#opstra-greeks-decimals');
-          const rsChk = box.querySelector('#opstra-greeks-rs');
-          if (decChk) decChk.onchange = () => {
-            greeksInDecimals = decChk.checked;
-            if (greeksInDecimals) greeksInRs = false;
-            renderChart(a, v);
-          };
-          if (rsChk) rsChk.onchange = () => {
-            greeksInRs = rsChk.checked;
-            if (greeksInRs) greeksInDecimals = false;
-            renderChart(a, v);
-          };
+          const decChk = box.querySelector('#opstra-greeks-decimals'), rsChk = box.querySelector('#opstra-greeks-rs');
+          if (decChk) decChk.onchange = () => { greeksInDecimals = decChk.checked; if (greeksInDecimals) greeksInRs = false; renderChart(a, v); };
+          if (rsChk) rsChk.onchange = () => { greeksInRs = rsChk.checked; if (greeksInRs) greeksInDecimals = false; renderChart(a, v); };
           return;
         }
-
-        // Exact Opstra P&L Tab: Position | Entry Price | Current Price | Exit Price | P&L
         const pnlRows = v.positions.map(p => {
           const lots = p.closed ? p.lots : p.remainingLots;
           const posLbl = (p.side === 1 ? '+' : '-') + lots + 'x ' + isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUT' : p.strike + p.type);
           const legPnl = p.closed ? p.realized : p.pnl;
           const cls = (legPnl ?? 0) >= 0 ? 'opstra-val-gain' : 'opstra-val-loss';
-          return [
-            esc(posLbl),
-            trimZero(p.entry, 2),
-            p.closed ? '-' : trimZero(p.mark, 2),
-            p.closed ? trimZero(p.exit, 2) : '0',
-            '<span class="' + cls + '">' + trimZero(legPnl ?? 0, 2) + '</span>',
-          ];
+          return [esc(posLbl), trimZero(p.entry, 2), p.closed ? '-' : trimZero(p.mark, 2), p.closed ? trimZero(p.exit, 2) : '0', '<span class="' + cls + '">' + trimZero(legPnl ?? 0, 2) + '</span>'];
         });
         if (pnlRows.length) {
           const totVal = v.realized + v.unrealized;
-          pnlRows.push([
-            '',
-            '',
-            '',
-            '<strong>Total P&amp;L</strong>',
-            '<strong class="' + (totVal >= 0 ? 'opstra-val-gain' : 'opstra-val-loss') + '">' + trimZero(totVal, 2) + '</strong>',
-          ]);
+          pnlRows.push(['', '', '', '<strong>Total P&amp;L</strong>', '<strong class="' + (totVal >= 0 ? 'opstra-val-gain' : 'opstra-val-loss') + '">' + trimZero(totVal, 2) + '</strong>']);
         }
         box.innerHTML = pnlRows.length
           ? table(['Position', 'Entry Price', 'Current Price', 'Exit Price', 'P&L'], pnlRows, 'opstra-analysis-table opstra-pnl-table')
           : '<p class="opstra-empty">No positions added yet.</p>';
+      }
+
+      // === Exact Opstra Interactive Calendar Popover Engine ===
+      function closeCalendars() {
+        activeCalendar = null;
+        for (const id of ['start', 'payoff']) {
+          const pop = el(id + '-cal');
+          const inp = el(id + '-date');
+          if (pop) pop.hidden = true;
+          if (inp) inp.setAttribute('aria-expanded', 'false');
+        }
+      }
+
+      function getAvailableDateSetForCalendar() {
+        const sym = s?.symbol || 'NIFTY';
+        const set = new Set();
+        const perSym = symbolDates[sym] || archiveDates || [];
+        for (const dt of perSym) set.add(dt);
+        if (d) {
+          for (const fr of P.frames(d, s)) set.add(fr.slice(0, 10));
+        }
+        if (STATIC_REPLAY_SYMS.has(sym)) set.add('2026-12-03');
+        if (sym === 'NIFTY') set.add('2026-11-17');
+        if (sym === 'SENSEX') set.add('2026-10-19');
+        return set;
+      }
+
+      function renderCalendarPopover() {
+        if (!activeCalendar) return;
+        const { which, year, month, mode } = activeCalendar;
+        const pop = el(which + '-cal');
+        if (!pop) return;
+
+        const today = todayIST();
+        const selectedIso = which === 'start'
+          ? (s?.cursor?.slice(0, 10) || today)
+          : (payoffDate || viewExpiry || s?.cursor?.slice(0, 10) || today);
+        const availSet = which === 'start' ? getAvailableDateSetForCalendar() : null;
+        const minPayoff = which === 'payoff' ? (s?.cursor?.slice(0, 10) || '') : '';
+        const openLegs = s && d ? P.valuation(d, s).positions.filter(p => !p.closed && p.enabled !== false) : [];
+        const maxPayoff = which === 'payoff' ? (openLegs.map(p => p.expiry).sort()[0] || viewExpiry || '') : '';
+
+        let bodyHtml = '';
+        let titleLabel = MONTH_NAMES_FULL[month] + ' ' + year;
+
+        if (mode === 'days') {
+          const firstDow = new Date(Date.UTC(year, month, 1)).getUTCDay();
+          const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+          const dayHeaders = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => '<span class="opstra-cal-dow">' + x + '</span>').join('');
+          let cells = '';
+          for (let i = 0; i < firstDow; i++) cells += '<span class="opstra-cal-empty"></span>';
+          for (let day = 1; day <= daysInMonth; day++) {
+            const iso = year + '-' + String(month + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+            const dow = (firstDow + day - 1) % 7;
+            const isSel = iso === selectedIso;
+            const isTod = iso === today;
+            const isWeekend = dow === 0 || dow === 6;
+            const isFutureStart = which === 'start' && iso > today;
+            const isOutOfPayoff = which === 'payoff' && ((minPayoff && iso < minPayoff) || (maxPayoff && iso > maxPayoff));
+            const hasData = which === 'start' && availSet && availSet.has(iso);
+            const cls = [
+              'opstra-cal-day',
+              isSel ? 'is-selected' : '',
+              isTod ? 'is-today' : '',
+              hasData ? 'has-data' : '',
+              (isWeekend || isFutureStart || isOutOfPayoff) && !isSel ? 'is-muted' : '',
+            ].filter(Boolean).join(' ');
+            cells += '<button type="button" class="' + cls + '" data-cal-iso="' + iso + '"' + (isFutureStart ? ' disabled' : '') + '>' + day + '</button>';
+          }
+          bodyHtml = '<div class="opstra-cal-dows">' + dayHeaders + '</div><div class="opstra-cal-days">' + cells + '</div>';
+        } else if (mode === 'months') {
+          titleLabel = String(year);
+          bodyHtml = '<div class="opstra-cal-months">' + MONTH_NAMES_SHORT.map((mName, idx) =>
+            '<button type="button" class="opstra-cal-month' + (idx === month ? ' is-selected' : '') + '" data-cal-month="' + idx + '">' + mName + '</button>'
+          ).join('') + '</div>';
+        } else {
+          const curYr = Number(today.slice(0, 4));
+          const years = [];
+          for (let y = curYr + 1; y >= 2017; y--) years.push(y);
+          titleLabel = 'Select Year';
+          bodyHtml = '<div class="opstra-cal-years">' + years.map(y =>
+            '<button type="button" class="opstra-cal-year' + (y === year ? ' is-selected' : '') + '" data-cal-year="' + y + '">' + y + '</button>'
+          ).join('') + '</div>';
+        }
+
+        pop.innerHTML =
+          '<div class="opstra-cal-head">' +
+          '<button type="button" class="opstra-cal-nav" data-cal-nav="-1" aria-label="Previous">‹</button>' +
+          '<button type="button" class="opstra-cal-title" data-cal-mode-toggle="1">' + esc(titleLabel) + '</button>' +
+          '<button type="button" class="opstra-cal-nav" data-cal-nav="1" aria-label="Next">›</button>' +
+          '</div>' +
+          bodyHtml;
+        pop.hidden = false;
+      }
+
+      function openCalendar(which) {
+        const prevWhich = activeCalendar?.which;
+        closeCalendars();
+        if (prevWhich === which) return;
+        const today = todayIST();
+        const refIso = which === 'start'
+          ? (s?.cursor?.slice(0, 10) || today)
+          : (payoffDate || viewExpiry || s?.cursor?.slice(0, 10) || today);
+        const [yr, mo] = refIso.split('-').map(Number);
+        activeCalendar = { which, year: yr || 2026, month: (mo || 12) - 1, mode: 'days' };
+        el(which + '-date')?.setAttribute('aria-expanded', 'true');
+        renderCalendarPopover();
+      }
+
+      async function selectStartDate(day) {
+        if (!s || !d) return;
+        const now = todayIST();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { render(); return; }
+        if (day > now) {
+          render();
+          msg('Future dates are not available (' + isoToDDMMYYYY(day) + ' > ' + isoToDDMMYYYY(now) + ').', true, true);
+          return;
+        }
+        userPinnedHistoricalDate = day < defaultMinuteStartIST(now);
+        pause();
+
+        // Check if requested date is already inside the loaded dataset frames
+        const existingAt = P.frames(d, s).find(t => t.startsWith(day));
+        if (existingAt) {
+          s = P.advance(d, s, existingAt);
+          const frameExps = [...new Set((d.byFrame.get(s.symbol + '|' + s.cursor) || []).filter(q => q.type !== 'FUT').map(q => q.expiry))].sort();
+          const hasOpen = P.valuation(d, s).positions.some(p => !p.closed);
+          if (frameExps.length && (!hasOpen || !frameExps.includes(viewExpiry))) {
+            viewExpiry = pickDefaultLoadedExpiry(frameExps, s.cursor);
+          }
+          if (!hasOpen || !payoffDate || payoffDate < day || (viewExpiry && payoffDate > viewExpiry)) payoffDate = viewExpiry || '';
+          host.dataset.centeredChainKey = '';
+          render();
+          persist();
+          msg('');
+          return;
+        }
+
+        const exch = fnoExch(), sym = s.symbol;
+        const clampedEnd = addCalendarDays(day, 6) > now ? now : addCalendarDays(day, 6);
+        const reqGen = ++generation;
+        msg('Loading ' + sym + ' option chain for ' + isoToDDMMYYYY(day) + '…', true);
+        try {
+          const exp = await brokerApi('expiries?' + new URLSearchParams({ underlying: sym, exch, start: day, end: clampedEnd }));
+          if (reqGen !== generation) return;
+          if (Array.isArray(exp.expiryDetails)) for (const item of exp.expiryDetails) if (item.iso) brokerExpiryDetails[item.iso] = item;
+          availableExpiries = [...new Set((exp.expiries || []).map(brokerCodeToIso).filter(Boolean))].sort();
+          // Always pick the nearest active front expiry for the newly selected Start Date (exact Opstra behavior)!
+          const chosenExp = pickPreferredBrokerExpiry(exp, '', day);
+          if (chosenExp) {
+            const j = await brokerApi('replay?' + new URLSearchParams({ underlying: sym, exch, expiry: chosenExp, start: day, end: clampedEnd }));
+            if (reqGen !== generation) return;
+            adopt(j.dataset, null, null, false, false, day);
+            const landed = s.cursor.slice(0, 10);
+            if (landed !== day) {
+              msg('No trading session on ' + isoToDDMMYYYY(day) + '; aligned to nearest trading day ' + isoToDDMMYYYY(landed) + '.');
+            } else {
+              msg('');
+            }
+            return;
+          }
+        } catch {}
+
+        if (exch === 'nse_fo') {
+          try {
+            const win = resolveArchiveWindow(sym, day, clampedEnd);
+            await loadRecorded(sym, win.start, win.end, day);
+            const landed = s.cursor.slice(0, 10);
+            if (landed !== day) {
+              msg('No trading session on ' + isoToDDMMYYYY(day) + '; aligned to ' + isoToDDMMYYYY(landed) + '.');
+            }
+            return;
+          } catch {}
+        }
+
+        render();
+        msg('Ticker is not Liquid or no option chain data is available for ' + sym + ' on ' + isoToDDMMYYYY(day) + '. Try another trading date.', true, true);
+      }
+
+      function selectPayoffDate(nextIso) {
+        if (!s || !d || !/^\d{4}-\d{2}-\d{2}$/.test(nextIso)) { render(); return; }
+        const curDay = s.cursor.slice(0, 10);
+        const openLegs = P.valuation(d, s).positions.filter(p => !p.closed && p.enabled !== false);
+        const maxExp = openLegs.map(p => p.expiry).sort()[0] || viewExpiry || '';
+        if (nextIso < curDay) {
+          msg('Pay-off Date (' + isoToDDMMYYYY(nextIso) + ') must be on or after Start Date (' + isoToDDMMYYYY(curDay) + ').', true, true);
+          render();
+          return;
+        }
+        if (maxExp && nextIso > maxExp) {
+          msg('Pay-off Date (' + isoToDDMMYYYY(nextIso) + ') cannot exceed earliest contract Expiry (' + isoToDDMMYYYY(maxExp) + ').', true, true);
+          render();
+          return;
+        }
+        payoffDate = nextIso;
+        msg('');
+        render();
+      }
+
+      // === Exact Opstra Inline Strategies Panel with Mini SVG Payoff Cards ===
+      function buildStrategyCardSvg(tpl) {
+        const spot = 100, step = 4;
+        const legs = tpl.legs.map(tuple => {
+          const [side, type, offset = 0, lots = 1, extra = 0] = Array.isArray(tuple)
+            ? tuple
+            : [tuple.side, tuple.type, tuple.offset || 0, tuple.lots || 1, tuple.extra || 0];
+          const strike = type === 'FUT' ? spot : spot + offset * step;
+          const days = 14 + extra;
+          return {
+            side,
+            type,
+            lots,
+            strike,
+            extra,
+            premium: type === 'FUT' ? spot : Math.max(0.25, E.price(type, spot, strike, days, 0.22, 0.06, 0)),
+          };
+        });
+        const maxOff = Math.max(3, ...legs.map(l => Math.abs((l.strike - spot) / step)));
+        const halfSpan = Math.min(34, Math.max(16, (maxOff + 2.5) * step));
+        const pts = [];
+        for (let i = 0; i <= 36; i++) {
+          const px = spot - halfSpan + (2 * halfSpan * i) / 36;
+          let yVal = 0;
+          for (const l of legs) {
+            const val = l.type === 'FUT'
+              ? px
+              : (l.extra > 0
+                  ? E.price(l.type, px, l.strike, l.extra, 0.22, 0.06, 0)
+                  : Math.max(0, l.type === 'CE' ? px - l.strike : l.strike - px));
+            yVal += l.side * l.lots * (val - l.premium);
+          }
+          pts.push({ px, yVal });
+        }
+        const yVals = pts.map(p => p.yVal).filter(Number.isFinite);
+        const rawMin = Math.min(0, ...yVals), rawMax = Math.max(0, ...yVals);
+        const padY = Math.max(0.5, (rawMax - rawMin) * 0.12);
+        const yMin = rawMin - padY, yMax = rawMax + padY;
+        const W = 74, H = 52, pad = 5;
+        const sx = i => pad + (i / (pts.length - 1)) * (W - 2 * pad);
+        const sy = v => pad + (1 - (v - yMin) / (yMax - yMin || 1)) * (H - 2 * pad);
+        const y0 = sy(0);
+        let gainPoly = '', lossPoly = '', gainLine = '', lossLine = '';
+        for (let i = 1; i < pts.length; i++) {
+          const a = { x: sx(i - 1), y: sy(pts[i - 1].yVal), v: pts[i - 1].yVal };
+          const b = { x: sx(i), y: sy(pts[i].yVal), v: pts[i].yVal };
+          const addSeg = (p1, p2, cls) => {
+            const pSeg = 'M' + p1.x.toFixed(1) + ',' + y0.toFixed(1) + 'L' + p1.x.toFixed(1) + ',' + p1.y.toFixed(1) + 'L' + p2.x.toFixed(1) + ',' + p2.y.toFixed(1) + 'L' + p2.x.toFixed(1) + ',' + y0.toFixed(1) + 'Z';
+            const lSeg = 'M' + p1.x.toFixed(1) + ',' + p1.y.toFixed(1) + 'L' + p2.x.toFixed(1) + ',' + p2.y.toFixed(1);
+            if (cls === 'g') { gainPoly += pSeg; gainLine += lSeg; } else { lossPoly += pSeg; lossLine += lSeg; }
+          };
+          if (a.v * b.v < 0) {
+            const t = -a.v / (b.v - a.v);
+            const mid = { x: a.x + (b.x - a.x) * t, y: y0, v: 0 };
+            addSeg(a, mid, a.v >= 0 ? 'g' : 'l');
+            addSeg(mid, b, b.v >= 0 ? 'g' : 'l');
+          } else addSeg(a, b, (a.v + b.v) >= 0 ? 'g' : 'l');
+        }
+        return (
+          '<svg viewBox="0 0 ' + W + ' ' + H + '" class="opstra-strat-svg" aria-hidden="true">' +
+          '<path d="' + gainPoly + '" fill="var(--op-gain)" fill-opacity="0.24"/>' +
+          '<path d="' + lossPoly + '" fill="var(--op-loss)" fill-opacity="0.24"/>' +
+          '<line x1="' + pad + '" y1="' + y0.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + y0.toFixed(1) + '" stroke="var(--op-border)" stroke-width="1"/>' +
+          '<path d="' + gainLine + '" fill="none" stroke="var(--op-gain)" stroke-width="2" stroke-linecap="round"/>' +
+          '<path d="' + lossLine + '" fill="none" stroke="var(--op-loss)" stroke-width="2" stroke-linecap="round"/>' +
+          '</svg>'
+        );
+      }
+
+      function renderStrategiesPanel() {
+        const panel = el('strategies-panel');
+        const cards = el('strat-cards');
+        if (!panel || !cards) return;
+        panel.hidden = !stratPanelOpen;
+        el('btn-strategies')?.setAttribute('aria-expanded', String(stratPanelOpen));
+        if (!stratPanelOpen) return;
+        host.querySelectorAll('.opstra-strat-cat').forEach(btn => {
+          const active = btn.dataset.outlook === stratOutlook;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-selected', String(active));
+        });
+        const list = E.templates.map((t, idx) => ({ t, idx })).filter(({ t }) => t.outlook === stratOutlook);
+        cards.innerHTML = list.map(({ t, idx }) =>
+          '<button type="button" class="opstra-strat-card" data-tpl-idx="' + idx + '" title="Deploy ' + esc(t.name) + ' on ' + esc(isoToOpstraExpiry(viewExpiry)) + '">' +
+          buildStrategyCardSvg(t) +
+          '<span class="opstra-strat-name">' + esc(t.name) + '</span>' +
+          '</button>'
+        ).join('');
       }
 
       const catalogue = root.IWSMSimulatorCatalogue;
@@ -1251,26 +1562,18 @@
         return brokerInstruments.find(x => x.symbol === symbol && x.exchange === exchange) || null;
       }
 
-      function aliasesFor(sym) {
-        return COMPANY_ALIASES[String(sym || '').toUpperCase()] || [];
-      }
-
-      function primaryNameFor(sym) {
-        const list = aliasesFor(sym);
-        return list.length ? list[0] : '';
-      }
+      function aliasesFor(sym) { return COMPANY_ALIASES[String(sym || '').toUpperCase()] || []; }
+      function primaryNameFor(sym) { const list = aliasesFor(sym); return list.length ? list[0] : ''; }
 
       function matchesQuery(sym, und, qUpper) {
         if (!qUpper) return true;
-        const sU = String(sym || '').toUpperCase();
-        const uU = String(und || '').toUpperCase();
+        const sU = String(sym || '').toUpperCase(), uU = String(und || '').toUpperCase();
         if (sU.includes(qUpper) || uU.includes(qUpper)) return true;
         return aliasesFor(sU).some(a => a.includes(qUpper));
       }
 
       function buildSelectableCatalogue() {
         const map = new Map();
-        // Preferred indices first
         for (const x of brokerInstruments) {
           if (x.chainAvailable === false) continue;
           if (x.exchange === 'nse_fo' || (x.exchange === 'bse_fo' && x.symbol === 'SENSEX')) {
@@ -1289,11 +1592,9 @@
       function findMatchingInstruments(query) {
         const q = String(query || '').trim().toUpperCase();
         const all = buildSelectableCatalogue();
-        // Also allow explicit BSE index lookup (e.g. BANKEX, SENSEX50)
         const extras = brokerInstruments.filter(x => x.exchange === 'bse_fo' && x.kind === 'index' && x.symbol !== 'SENSEX');
         const pool = q ? [...all, ...extras].filter(x => matchesQuery(x.symbol, x.underlying, q)) : all;
-        const dedup = [];
-        const seen = new Set();
+        const dedup = [], seen = new Set();
         for (const x of pool) {
           const k = x.exchange + '|' + x.symbol;
           if (seen.has(k)) continue;
@@ -1306,8 +1607,7 @@
             const bExact = b.symbol.toUpperCase() === q ? 0 : aliasesFor(b.symbol).some(al => al === q || al.startsWith(q)) ? 1 : b.symbol.toUpperCase().startsWith(q) ? 2 : 3;
             if (aExact !== bExact) return aExact - bExact;
           } else {
-            const aIdx = a.kind === 'index' ? 0 : 1;
-            const bIdx = b.kind === 'index' ? 0 : 1;
+            const aIdx = a.kind === 'index' ? 0 : 1, bIdx = b.kind === 'index' ? 0 : 1;
             if (aIdx !== bIdx) return aIdx - bIdx;
           }
           if (a.exchange !== b.exchange) return a.exchange === 'nse_fo' ? -1 : 1;
@@ -1338,14 +1638,9 @@
       }
 
       function renderComboDropdown() {
-        const box = el('search-matches');
-        const input = el('symbol-search');
+        const box = el('search-matches'), input = el('symbol-search');
         if (!box || !input) return;
-        if (!comboOpen) {
-          box.hidden = true;
-          input.setAttribute('aria-expanded', 'false');
-          return;
-        }
+        if (!comboOpen) { box.hidden = true; input.setAttribute('aria-expanded', 'false'); return; }
         const matches = findMatchingInstruments(comboFilter).slice(0, 60);
         input.setAttribute('aria-expanded', 'true');
         box.hidden = false;
@@ -1390,14 +1685,14 @@
         return catalogueTask;
       }
 
-      function pickPreferredBrokerExpiry(expRes, preferIso = '', refEndIso = '') {
+      function pickPreferredBrokerExpiry(expRes, preferIso = '', refIso = '') {
         const list = expRes?.expiries || [];
         if (!list.length) return '';
         if (preferIso) {
           const exact = list.find(x => brokerCodeToIso(x) === preferIso);
           if (exact) return exact;
         }
-        const cutoff = refEndIso || todayIST();
+        const cutoff = refIso || todayIST();
         const nonExpired = list.find(x => {
           const iso = brokerCodeToIso(x);
           return iso && iso >= cutoff;
@@ -1408,40 +1703,34 @@
       async function syncAvailableExpiries(force = false) {
         if (!s || !d) return;
         const exch = fnoExch();
-        const key = [exch, s.symbol, s.start, s.end].join('|');
+        const curDay = s.cursor.slice(0, 10);
+        const key = [exch, s.symbol, curDay].join('|');
         if (!force && expirySyncKey === key && availableExpiries.length) return;
         expirySyncKey = key;
         try {
-          const j = await brokerApi('expiries?' + new URLSearchParams({ underlying: s.symbol, exch, start: s.start, end: s.end }));
-          if (!s || [fnoExch(), s.symbol, s.start, s.end].join('|') !== key) return;
-          if (Array.isArray(j.expiryDetails)) {
-            for (const item of j.expiryDetails) if (item.iso) brokerExpiryDetails[item.iso] = item;
-          }
+          const j = await brokerApi('expiries?' + new URLSearchParams({ underlying: s.symbol, exch, start: curDay, end: s.end >= curDay ? s.end : curDay }));
+          if (!s || [fnoExch(), s.symbol, s.cursor.slice(0, 10)].join('|') !== key) return;
+          if (Array.isArray(j.expiryDetails)) for (const item of j.expiryDetails) if (item.iso) brokerExpiryDetails[item.iso] = item;
           const isos = (j.expiries || []).map(brokerCodeToIso).filter(Boolean);
           availableExpiries = [...new Set(isos)].sort();
           renderExpirySelectOnly();
         } catch {}
       }
 
-      function pickDefaultLoadedExpiry(loadedExps) {
-        if (!loadedExps.length) return '';
-        const cursorDay = s?.cursor?.slice(0, 10) || '';
-        const isAtClose = String(s?.cursor || '').endsWith('T15:30');
-        const active = loadedExps.find(e => (isAtClose ? e > cursorDay : e >= cursorDay));
-        return active || loadedExps[0];
-      }
-
       function renderExpirySelectOnly() {
         if (!s || !d || !el('expiry-select')) return;
-        const loadedExps = [...new Set(d.contracts.filter(q => q.symbol === s.symbol && q.type !== 'FUT').map(q => q.expiry))].sort();
-        const allExps = [...new Set([...loadedExps, ...availableExpiries])].sort();
-        if (!viewExpiry || !loadedExps.includes(viewExpiry)) viewExpiry = pickDefaultLoadedExpiry(loadedExps) || allExps[0] || '';
-        el('expiry-select').innerHTML = allExps
+        const curDay = s.cursor.slice(0, 10);
+        const frameExps = [...new Set((d.byFrame.get(s.symbol + '|' + s.cursor) || []).filter(q => q.type !== 'FUT').map(q => q.expiry))].sort();
+        const loadedExps = frameExps.length ? frameExps : [...new Set(d.contracts.filter(q => q.symbol === s.symbol && q.type !== 'FUT').map(q => q.expiry))].sort();
+        const allExps = [...new Set([...loadedExps, ...availableExpiries])].filter(e => e >= curDay).sort();
+        const displayExps = allExps.length ? allExps : loadedExps;
+        if (!viewExpiry || !loadedExps.includes(viewExpiry)) viewExpiry = pickDefaultLoadedExpiry(loadedExps, s.cursor) || displayExps[0] || '';
+        el('expiry-select').innerHTML = displayExps
           .map(e => '<option value="' + esc(e) + '" ' + (e === viewExpiry ? 'selected' : '') + '>' + esc(isoToOpstraExpiry(e)) + '</option>')
           .join('');
       }
 
-      async function fetchBestIntradayReplay({ sym, exch, anchorDay = '', preferExpiryIso = '', hasOpenLegs = false }) {
+      async function fetchBestIntradayReplay({ sym, exch, anchorDay = '', preferExpiryIso = '', hasOpenLegs = false, strictAnchor = false }) {
         const now = todayIST();
         const recentStart = defaultMinuteStartIST(now);
         const isLocalOrigin = /^(127\.0\.0\.1|localhost)$/i.test(root.location?.hostname || '');
@@ -1451,25 +1740,26 @@
           if (!winStart || !winEnd || winStart > winEnd) return null;
           try {
             const expRes = await brokerApi('expiries?' + new URLSearchParams({ underlying: sym, exch, start: winStart, end: winEnd }));
-            if (Array.isArray(expRes?.expiryDetails)) {
-              for (const item of expRes.expiryDetails) if (item.iso) brokerExpiryDetails[item.iso] = item;
-            }
+            if (Array.isArray(expRes?.expiryDetails)) for (const item of expRes.expiryDetails) if (item.iso) brokerExpiryDetails[item.iso] = item;
             if (expRes?.historicalOnly && !expRes?.parquetMinuteAvailable && !(expRes?.minuteExpiries && expRes.minuteExpiries.length)) return null;
             const minutePool = expRes?.minuteExpiries?.length ? { ...expRes, expiries: expRes.minuteExpiries } : expRes;
-            const chosenExp = pickPreferredBrokerExpiry(minutePool, prefExp, winEnd);
+            const chosenExp = pickPreferredBrokerExpiry(minutePool, prefExp, winStart);
             if (!chosenExp) return null;
             const j = await brokerApi('replay?' + new URLSearchParams({ underlying: sym, exch, expiry: chosenExp, start: winStart, end: winEnd }));
             if (rawHasSubdayBars(j?.dataset, sym)) {
+              const dsDates = [...new Set((j.dataset.contracts || []).map(c => String(c.timestamp || c.date || '').slice(0, 10)).filter(Boolean))];
+              if (strictAnchor && anchorDay && !dsDates.includes(anchorDay)) return null;
               return { dataset: j.dataset, chosenExp, expRes, notice: j.notice, winStart, winEnd };
             }
           } catch {}
           return null;
         }
 
-        if (hasLiveApi && anchorDay && anchorDay < recentStart && !(exch === 'bse_fo' && !brokerAuth.connected && anchorDay > '2026-10-23')) {
+        if (anchorDay && anchorDay < recentStart && !(exch === 'bse_fo' && !brokerAuth.connected && anchorDay > '2026-10-23')) {
           const rawEnd = addCalendarDays(anchorDay, 4);
           const hitAnchor = await tryWindow(anchorDay, rawEnd > now ? now : rawEnd, preferExpiryIso);
           if (hitAnchor) return hitAnchor;
+          if (strictAnchor) return null;
         }
 
         if (!(hasLiveApi && exch === 'bse_fo' && !brokerAuth.connected)) {
@@ -1482,7 +1772,7 @@
           }
         }
 
-        if (hasLiveApi) {
+        if (!strictAnchor && hasLiveApi) {
           try {
             const st = await brokerApi('market-status?' + new URLSearchParams({ underlying: sym, exch }));
             const pqLatest = st.parquetCoverage?.symbols?.[0]?.latestDate || '2026-10-23';
@@ -1505,7 +1795,6 @@
 
         if (!s || !d) return;
 
-        // If user switches to 1 Day while on a 1–2 day live intraday feed, upgrade to multi-day history so 1D stepping/play works across full trading days!
         if (nextTf === 1440) {
           const frames = P.frames(d, s);
           const uniqueDays = new Set(frames.map(t => t.slice(0, 10)));
@@ -1524,16 +1813,22 @@
         if (needIntradayUpgrade) {
           const myTfSeq = ++tfSwitchSeq;
           const sym = s.symbol, exch = fnoExch(), anchorDay = s.cursor.slice(0, 10);
-          msg('Loading 1-minute ' + sym + ' data…', true);
-          const res = await fetchBestIntradayReplay({ sym, exch, anchorDay, preferExpiryIso: viewExpiry, hasOpenLegs: Boolean(s.events?.length) });
+          const strictHistorical = anchorDay < todayIST() && Boolean(s.events?.length || d.kind === 'daily');
+          msg('Loading 1-minute ' + sym + ' data for ' + isoToDDMMYYYY(anchorDay) + '…', true);
+          const res = await fetchBestIntradayReplay({
+            sym,
+            exch,
+            anchorDay,
+            preferExpiryIso: viewExpiry,
+            hasOpenLegs: Boolean(s.events?.length),
+            strictAnchor: strictHistorical,
+          });
           if (myTfSeq !== tfSwitchSeq) return;
           if (res?.dataset) {
             availableExpiries = [...new Set((res.expRes?.expiries || []).map(brokerCodeToIso).filter(Boolean))].sort();
             activeTimeframe = nextTf;
-            adopt(res.dataset, null, null, true);
+            adopt(res.dataset, null, null, true, false, anchorDay);
             activeTimeframe = nextTf;
-            const matchDayFrame = P.frames(d, s).find(t => t.startsWith(anchorDay));
-            if (matchDayFrame && matchDayFrame !== s.cursor) s = P.advance(d, s, matchDayFrame);
             if (pendingStepDir !== 0) {
               await frameStep(pendingStepDir * nextTf);
               msg('');
@@ -1548,7 +1843,7 @@
             if (el('timeframe')) el('timeframe').value = '1440';
           }
           render();
-          msg('1-minute intraday bars unavailable in offline cache for ' + sym + '; 1 Day timeframe active.');
+          msg('1-minute intraday bars are unavailable for ' + sym + ' on ' + isoToDDMMYYYY(anchorDay) + '. Showing verified daily close — use 1 DAY step or choose a 1-minute date.', true);
           return;
         }
 
@@ -1563,6 +1858,7 @@
         const alreadyOnDay = (d.byFrame.get(s.symbol + '|' + s.cursor) || []).some(q => q.expiry === targetIso && q.type !== 'FUT');
         if (alreadyOnDay) {
           viewExpiry = targetIso;
+          payoffDate = targetIso;
           chainPage = 1;
           host.dataset.centeredChainKey = '';
           render();
@@ -1571,24 +1867,16 @@
         const anyFrameInLoaded = P.frames(d, s).find(t => (d.byFrame.get(s.symbol + '|' + t) || []).some(q => q.expiry === targetIso && q.type !== 'FUT'));
         if (anyFrameInLoaded) {
           viewExpiry = targetIso;
+          payoffDate = targetIso;
           chainPage = 1;
           host.dataset.centeredChainKey = '';
           change(P.advance(d, s, anyFrameInLoaded));
           return;
         }
 
-        const exch = fnoExch(), sym = s.symbol, prevCursor = s.cursor, code = isoToBrokerCode(targetIso), now = todayIST();
-        let reqStart = s.start, reqEnd = s.end;
-        if (targetIso < reqStart) {
-          reqStart = defaultMinuteStartIST(targetIso);
-          reqEnd = targetIso;
-        } else if (reqEnd > targetIso) {
-          reqEnd = targetIso;
-        }
-        if (d.kind === 'daily' && targetIso >= '2020-03-02') {
-          reqStart = targetIso < now ? defaultMinuteStartIST(targetIso) : defaultMinuteStartIST(now);
-          reqEnd = targetIso < now ? targetIso : now;
-        }
+        const exch = fnoExch(), sym = s.symbol, prevCursor = s.cursor, curDay = prevCursor.slice(0, 10), code = isoToBrokerCode(targetIso);
+        const reqStart = curDay;
+        const reqEnd = targetIso < addCalendarDays(curDay, 6) ? targetIso : addCalendarDays(curDay, 6) > todayIST() ? todayIST() : addCalendarDays(curDay, 6);
 
         const reqGen = ++generation;
         chainRows = [];
@@ -1597,28 +1885,21 @@
           const keepTf = activeTimeframe;
           const j = await brokerApi('replay?' + new URLSearchParams({ underlying: sym, exch, expiry: code, start: reqStart, end: reqEnd }));
           if (myExpSeq !== expirySwitchSeq || reqGen !== generation) return;
-          adopt(j.dataset, null, null, true);
+          adopt(j.dataset, null, null, true, false, curDay);
           viewExpiry = targetIso;
+          payoffDate = targetIso;
           chainPage = 1;
           if (d.kind !== 'daily' && keepTf < 1440) activeTimeframe = keepTf;
-          const frames = P.frames(d, s);
-          const desiredTs = frames.includes(prevCursor)
-            ? prevCursor
-            : frames.find(t => t.slice(11) === prevCursor.slice(11) && t.slice(0, 10) <= targetIso) || frames.at(-1);
-          if (desiredTs && desiredTs !== s.cursor && desiredTs >= (s.events.at(-1)?.at || frames[0])) {
-            s = P.advance(d, s, desiredTs);
-          }
           host.dataset.centeredChainKey = '';
           render();
           persist();
         } catch (err) {
           if (myExpSeq !== expirySwitchSeq) return;
           render();
-          msg('Could not load expiry ' + isoToOpstraExpiry(targetIso) + ': ' + (err.message || String(err)), true);
+          msg('Could not load expiry ' + isoToOpstraExpiry(targetIso) + ': ' + (err.message || String(err)), true, true);
         }
       }
 
-      // Crisp inline SVG icons matching Opstra's 5 position row actions
       const ICON_EDIT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
       const ICON_FLIP = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>';
       const ICON_EXIT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>';
@@ -1636,7 +1917,6 @@
         addBtn.textContent = 'ADD POSITION(' + pendingDrawerLegs.size + ')';
         addBtn.disabled = pendingDrawerLegs.size === 0;
 
-        // Show ~35 strikes around ATM for fast compact scanning
         let strikes = allStrikes;
         if (atmStrike !== null && strikes.length > 37) {
           const idx = strikes.indexOf(atmStrike);
@@ -1648,15 +1928,13 @@
           const pe = chainRows.find(q => q.type === 'PE' && q.strike === k);
           const gCe = ce ? greeks(ce, refForChain, useFutForChain) : { g: null };
           const gPe = pe ? greeks(pe, refForChain, useFutForChain) : { g: null };
-          const ceKey = ce ? 'CE|' + k : '';
-          const peKey = pe ? 'PE|' + k : '';
+          const ceKey = ce ? 'CE|' + k : '', peKey = pe ? 'PE|' + k : '';
           const ceSel = ceKey ? pendingDrawerLegs.get(ceKey)?.side : 0;
           const peSel = peKey ? pendingDrawerLegs.get(peKey)?.side : 0;
           const cOiPct = ce && Number.isFinite(ce.oi) ? Math.min(100, Math.round((ce.oi / maxCallOi) * 100)) : 0;
           const pOiPct = pe && Number.isFinite(pe.oi) ? Math.min(100, Math.round((pe.oi / maxPutOi) * 100)) : 0;
           const isAtm = k === atmStrike;
-          const ceIdx = ce ? chainRows.indexOf(ce) : -1;
-          const peIdx = pe ? chainRows.indexOf(pe) : -1;
+          const ceIdx = ce ? chainRows.indexOf(ce) : -1, peIdx = pe ? chainRows.indexOf(pe) : -1;
           return (
             '<tr' + (isAtm ? ' class="opstra-row-atm"' : '') + '>' +
             '<td class="opstra-drawer-act">' +
@@ -1681,8 +1959,9 @@
         if (!s || !d) return;
         const exch = fnoExch();
         const all = d.byFrame.get(s.symbol + '|' + s.cursor) || [];
-        const loadedExpiries = [...new Set(d.contracts.filter(q => q.symbol === s.symbol && q.type !== 'FUT').map(q => q.expiry))].sort();
-        if (!loadedExpiries.includes(viewExpiry)) viewExpiry = pickDefaultLoadedExpiry(loadedExpiries);
+        const frameExps = [...new Set(all.filter(q => q.type !== 'FUT').map(q => q.expiry))].sort();
+        const loadedExpiries = frameExps.length ? frameExps : [...new Set(d.contracts.filter(q => q.symbol === s.symbol && q.type !== 'FUT').map(q => q.expiry))].sort();
+        if (!loadedExpiries.includes(viewExpiry)) viewExpiry = pickDefaultLoadedExpiry(loadedExpiries, s.cursor);
         chainRows = all.filter(q => q.expiry === viewExpiry);
 
         const spot = d.spots.get(s.symbol + '|' + s.cursor);
@@ -1693,7 +1972,6 @@
         const frames = P.frames(d, s);
         const base = resolution();
 
-        // Underlying combobox & hidden native select
         const instMeta = activeInstrumentMeta(s.symbol, exch);
         const lotVal = chainRows[0]?.lotSize || future?.lotSize || instMeta?.lotSize || null;
         if (el('symbol-select')) {
@@ -1705,10 +1983,8 @@
           el('symbol-search').disabled = loading;
         }
 
-        // Expiry dropdown
         renderExpirySelectOnly();
 
-        // 5 Pills (Exact Opstra)
         el('val-spot').textContent = Number.isFinite(spot) ? trimZero(spot, 2) : (Number.isFinite(future?.close) ? trimZero(future.close, 2) : '—');
         el('val-future').textContent = el('chain-fut-price').textContent = Number.isFinite(future?.close) ? trimZero(future.close, 2) : '—';
         el('val-lot').textContent = lotVal ? String(lotVal) : '—';
@@ -1716,16 +1992,18 @@
         el('btn-iv-chart').textContent = s.symbol + ' IV Chart';
         el('chart-title').textContent = s.symbol;
 
-        // 2 Dates & Centered Clock
-        el('start-date').value = s.start;
-        el('start-date').max = todayIST();
-        el('payoff-date').value = payoffDate || a.expiry || viewExpiry;
-        el('payoff-date').min = s.cursor.slice(0, 10);
-        el('payoff-date').max = a.expiry || viewExpiry;
+        // Exact Opstra DD-MM-YYYY Date Inputs (always showing active cursor date & active payoff date!)
+        const activeDateIso = s.cursor.slice(0, 10);
+        const activePayoffIso = payoffDate || a.expiry || viewExpiry || activeDateIso;
+        el('start-date').value = isoToDDMMYYYY(activeDateIso);
+        el('start-date').dataset.iso = activeDateIso;
+        el('payoff-date').value = isoToDDMMYYYY(activePayoffIso);
+        el('payoff-date').dataset.iso = activePayoffIso;
+        if (activeCalendar) renderCalendarPopover();
+
         el('sim-clock').textContent = formatOpstraClock(s.cursor);
         el('chain-title').textContent = (viewExpiry ? isoToOpstraExpiry(viewExpiry) : s.symbol) + ' - Option Chain';
 
-        // Playback 13 controls: 5 Timeframes (1m, 5m, 15m, 30m, 1D), 3 Speeds (1s, 3s, 5s)
         const isDailyOnly = d.kind === 'daily' || d.metadata?.resolution === 'daily close';
         const effTf = isDailyOnly ? 1440 : activeTimeframe;
         const playback = root.IWSMSimulatorPlayback.describe({ kind: d.kind, frames, cursor: s.cursor, exchange: exch, base, activeTimeframe: effTf });
@@ -1748,13 +2026,11 @@
         if (!timer) el('btn-play').textContent = playback.restart ? '↻ REPLAY' : '▶ PLAY';
         el('btn-fut-buy').disabled = el('btn-fut-sell').disabled = !future;
 
-        // Middle section: EXACT Opstra behavior — hidden when 0 positions, shown when >= 1 position!
         const hasPositions = v.positions.length > 0;
         const midSec = el('middle-section');
         if (midSec) midSec.hidden = !hasPositions;
 
         if (hasPositions) {
-          // Compact Opstra Position Rows with 5 inline icons
           el('positions-list').innerHTML = v.positions.map((p, i) => {
             const lots = p.closed ? p.lots : p.remainingLots;
             const pnlVal = p.closed ? p.realized : p.pnl;
@@ -1770,18 +2046,17 @@
               '</div>' +
               '<div class="opstra-pos-actions">' +
               (!p.closed
-                ? '<button type="button" class="' + activeDotCls + '" data-position="' + i + '" data-act="toggle" title="' + (p.enabled !== false ? 'Exclude leg' : 'Include leg') + '" aria-label="Toggle ' + esc(label) + '">●</button>' +
-                  '<button type="button" class="opstra-act-icon opstra-act-edit" data-position="' + i + '" data-act="edit" title="Edit position" aria-label="Edit ' + esc(label) + '">' + ICON_EDIT + '</button>' +
-                  '<button type="button" class="opstra-act-icon opstra-act-flip" data-position="' + i + '" data-act="reverse" title="Reverse Buy/Sell" aria-label="Reverse ' + esc(label) + '">' + ICON_FLIP + '</button>' +
-                  '<button type="button" class="opstra-act-icon opstra-act-exit" data-position="' + i + '" data-act="risk" title="Exit position / Stop-Loss" aria-label="Exit ' + esc(label) + '">' + ICON_EXIT + '</button>'
+                ? '<button type="button" class="' + activeDotCls + '" data-position="' + i + '" data-act="toggle" title="' + (p.enabled !== false ? 'Position Open (click to exclude)' : 'Excluded (click to include)') + '" aria-label="Toggle ' + esc(label) + '">●</button>' +
+                  '<button type="button" class="opstra-act-icon opstra-act-edit" data-position="' + i + '" data-act="edit" title="Edit Position" aria-label="Edit ' + esc(label) + '">' + ICON_EDIT + '</button>' +
+                  '<button type="button" class="opstra-act-icon opstra-act-flip" data-position="' + i + '" data-act="reverse" title="Flip Position" aria-label="Flip ' + esc(label) + '">' + ICON_FLIP + '</button>' +
+                  '<button type="button" class="opstra-act-icon opstra-act-exit" data-position="' + i + '" data-act="risk" title="Exit Position" aria-label="Exit ' + esc(label) + '">' + ICON_EXIT + '</button>'
                 : '<span class="opstra-closed-pill">CLOSED</span>') +
-              '<button type="button" class="opstra-act-icon opstra-act-del" data-position="' + i + '" data-act="remove" title="Delete position" aria-label="Delete ' + esc(label) + '">' + ICON_TRASH + '</button>' +
+              '<button type="button" class="opstra-act-icon opstra-act-del" data-position="' + i + '" data-act="remove" title="Delete Position" aria-label="Delete ' + esc(label) + '">' + ICON_TRASH + '</button>' +
               '</div>' +
               '</div>'
             );
           }).join('');
 
-          // 4 Exact Summary Metrics
           const risk = a.risk, mixedEst = a.mixedExpiryEstimate;
           if (risk?.available) {
             el('metric-maxprofit').textContent = moneySigned(risk.maxProfit);
@@ -1792,8 +2067,8 @@
           } else if (mixedEst) {
             el('metric-maxprofit').textContent = moneySigned(mixedEst.maxProfit);
             el('metric-maxprofit').className = mixedEst.maxProfit > 0 ? 'opstra-val-gain' : '';
-            el('metric-maxloss').textContent = moneySigned(-Math.abs(mixedEst.maxLoss));
-            el('metric-maxloss').className = mixedEst.maxLoss > 0 ? 'opstra-val-loss' : '';
+            el('metric-maxloss').textContent = mixedEst.maxLoss === Infinity ? '₹ Undefined' : moneySigned(-Math.abs(mixedEst.maxLoss));
+            el('metric-maxloss').className = mixedEst.maxLoss > 0 && mixedEst.maxLoss !== Infinity ? 'opstra-val-loss' : '';
             el('metric-breakevens').textContent = mixedEst.breaks?.length ? mixedEst.breaks.map(x => Number(x).toFixed(1)).join(' - ') : '—';
           } else {
             el('metric-maxprofit').textContent = '—';
@@ -1807,7 +2082,6 @@
           el('metric-totalpnl').className = pnlClr;
           el('strip-pnl').className = pnlClr;
 
-          // Bottom 4 Positional Greeks (exact Opstra scaling: Delta & Gamma *100 per lot, Theta & Vega per position!)
           const dispTotals = computeDisplayTotals(a, v);
           el('pos-delta').textContent = dispTotals ? numFixed(dispTotals.delta, 2) : '—';
           el('pos-theta').textContent = dispTotals ? numFixed(dispTotals.theta, 2) : '—';
@@ -1817,7 +2091,7 @@
           renderChart(a, v);
         }
 
-        // Option Chain (Exact 11 Columns, Peak OI highlight, Green ATM row, Opstra 0..100 Delta, Pagination)
+        // Option Chain (Exact 11 Columns)
         const cursorDay = s.cursor.slice(0, 10);
         const curStrikes = [...new Set(chainRows.filter(q => q.type !== 'FUT').map(q => q.strike))].sort((x, y) => x - y);
         const sameDayStrikes = chainRows.some(q => q.type !== 'FUT')
@@ -1830,7 +2104,6 @@
         const maxCallOi = Math.max(0, ...chainRows.filter(q => q.type === 'CE' && Number.isFinite(q.oi)).map(q => q.oi));
         const maxPutOi = Math.max(0, ...chainRows.filter(q => q.type === 'PE' && Number.isFinite(q.oi)).map(q => q.oi));
 
-        // Pagination
         const totalRows = allStrikes.length;
         const perPage = chainPageSize === 'all' ? Math.max(1, totalRows) : Math.max(1, Number(chainPageSize) || 50);
         const totalPages = Math.max(1, Math.ceil(totalRows / perPage));
@@ -1846,16 +2119,10 @@
 
         function actionCell(q, sideType) {
           const isCall = sideType === 'CE';
-          if (!q || !(q.close > 0)) {
-            return '<td class="opstra-td-act"><button type="button" class="opstra-btn-buysell is-disabled" disabled>BUY/SELL</button></td>';
-          }
+          if (!q || !(q.close > 0)) return '<td class="opstra-td-act"><button type="button" class="opstra-btn-buysell is-disabled" disabled>BUY/SELL</button></td>';
           const idx = chainRows.indexOf(q);
           const dis = q.volume === 0 ? 'disabled title="Zero volume at this timestamp"' : '';
-          return (
-            '<td class="opstra-td-act">' +
-            '<button type="button" class="opstra-btn-buysell ' + (isCall ? 'opstra-btn-call' : 'opstra-btn-put') + '" data-quote="' + idx + '" ' + dis + ' aria-label="Buy or Sell ' + q.strike + ' ' + sideType + '">BUY/SELL</button>' +
-            '</td>'
-          );
+          return '<td class="opstra-td-act"><button type="button" class="opstra-btn-buysell ' + (isCall ? 'opstra-btn-call' : 'opstra-btn-put') + '" data-quote="' + idx + '" ' + dis + ' aria-label="Buy or Sell ' + q.strike + ' ' + sideType + '">BUY/SELL</button></td>';
         }
 
         el('chain-body').innerHTML = pageStrikes.length
@@ -1867,10 +2134,8 @@
               const isAtm = atmInfo.atmStrike === k;
               const isMaxCallOi = maxCallOi > 0 && ce && ce.oi === maxCallOi;
               const isMaxPutOi = maxPutOi > 0 && pe && pe.oi === maxPutOi;
-
               const ceDeltaTxt = gCe.g ? trimZero(gCe.g.delta * 100, 2) + ' Δ' : '-';
               const peDeltaTxt = gPe.g ? trimZero(gPe.g.delta * 100, 2) + ' Δ' : '-';
-
               return (
                 '<tr' + (isAtm ? ' class="opstra-row-atm"' : '') + '>' +
                 actionCell(ce, 'CE') +
@@ -1887,7 +2152,7 @@
                 '</tr>'
               );
             }).join('')
-          : '<tr><td colspan="11" class="opstra-empty">No option quotes available for ' + esc(viewExpiry ? isoToOpstraExpiry(viewExpiry) : s.symbol) + '.</td></tr>';
+          : '<tr><td colspan="11" class="opstra-empty">No option quotes available for ' + esc(viewExpiry ? isoToOpstraExpiry(viewExpiry) : s.symbol) + ' on ' + esc(isoToDDMMYYYY(activeDateIso)) + '.</td></tr>';
 
         const chainContextKey = (s.symbol || '') + '|' + (viewExpiry || '') + '|' + chainPageSize + '|' + chainPage;
         if (host.dataset.centeredChainKey !== chainContextKey) {
@@ -1927,28 +2192,29 @@
           ...(useCustom ? { entryPrice: Number(customEntryPrice) } : {}),
         });
         const last = P.valuation(d, next).orders.at(-1);
-        if (last.status === 'rejected') {
-          change(next);
-          throw Error(last.reason);
-        }
+        if (last.status === 'rejected') { change(next); throw Error(last.reason); }
         change(next);
       }
 
-      // Opstra's Clean Add Position Modal
+      // Exact Opstra Add Position Modal (step_77_shot_1_opstra_infy_add_position_modal.png)
       function ticket(q, side = 1) {
         if (!q) throw Error('Exact quote unavailable.');
         const dom = dialog(
           'Add Position',
-          '<p class="opstra-ticket-sub"><strong>' + esc(s.symbol + ' ' + isoToOpstraExpiry(q.expiry) + ' ' + (q.type === 'FUT' ? 'FUT' : q.strike + q.type)) + '</strong> · LTP ₹ ' + trimZero(q.close, 2) + '</p>' +
+          '<p class="opstra-ticket-sub"><strong>' + esc(s.symbol + ' ' + isoToOpstraExpiry(q.expiry) + ' ' + (q.type === 'FUT' ? 'FUT' : q.strike + q.type)) + '</strong></p>' +
             '<form class="opstra-simple-ticket">' +
+            '<label class="opstra-outlined-field"><span>Enter Entry Price</span><input name="premium" type="number" min="0" step="0.05" value="' + q.close + '" required></label>' +
             '<div class="opstra-ticket-row">' +
+            '<div class="opstra-side-seg">' +
             '<button type="button" data-side="1">BUY</button>' +
             '<button type="button" data-side="-1">SELL</button>' +
+            '</div>' +
+            '<div class="opstra-stepper">' +
             '<button type="button" data-lots="-1" aria-label="Decrease lots">−</button>' +
             '<input name="lots" type="number" min="1" max="1000" aria-label="Lot quantity" value="' + esc(el('chain-lots').value) + '" required>' +
             '<button type="button" data-lots="1" aria-label="Increase lots">+</button>' +
             '</div>' +
-            '<label>Entry Price (₹)<input name="premium" type="number" min="0" step="0.05" value="' + q.close + '" required></label>' +
+            '</div>' +
             '<button type="submit" class="opstra-ticket-submit">ADD POSITION</button>' +
             '</form>'
         );
@@ -1972,54 +2238,74 @@
         });
       }
 
+      // Exact Opstra Edit Position Modal (step_104_shot_2_opstra_edit_position_modal.png)
       function editLegDialog(p) {
-        const expiries = [...new Set(d.contracts.filter(q => q.symbol === s.symbol && (p.type === 'FUT' ? q.type === 'FUT' : q.type !== 'FUT')).map(q => q.expiry))].sort();
-        const strikesFor = (exp, tp) => [...new Set((d.byFrame.get(s.symbol + '|' + s.cursor) || []).filter(q => q.expiry === exp && q.type === tp).map(q => q.strike))].sort((a, b) => a - b);
-        const initStrikes = strikesFor(p.expiry, p.type);
+        let side = p.side;
+        const availOpts = (d.byFrame.get(s.symbol + '|' + s.cursor) || [])
+          .filter(q => q.expiry === p.expiry && (p.type === 'FUT' ? q.type === 'FUT' : q.type !== 'FUT') && q.close > 0)
+          .sort((a, b) => a.strike - b.strike || a.type.localeCompare(b.type));
+        const optChoices = availOpts.length ? availOpts : [{ type: p.type, strike: p.strike, close: p.entry }];
+        const curKey = p.type + '|' + (p.type === 'FUT' ? 0 : p.strike);
+
         const dom = dialog(
           'Edit Position',
-          '<form>' +
-            '<div class="opstra-fields">' +
-            '<label>Side<select name="side"><option value="1" ' + (p.side === 1 ? 'selected' : '') + '>BUY (+)</option><option value="-1" ' + (p.side === -1 ? 'selected' : '') + '>SELL (−)</option></select></label>' +
-            '<label>Type<select name="type"><option value="CE" ' + (p.type === 'CE' ? 'selected' : '') + '>CE</option><option value="PE" ' + (p.type === 'PE' ? 'selected' : '') + '>PE</option><option value="FUT" ' + (p.type === 'FUT' ? 'selected' : '') + '>FUT</option></select></label>' +
-            '<label>Expiry<select name="expiry">' + expiries.map(e => '<option value="' + esc(e) + '" ' + (e === p.expiry ? 'selected' : '') + '>' + esc(isoToOpstraExpiry(e)) + '</option>').join('') + '</select></label>' +
-            '<label>Strike<select name="strike" ' + (p.type === 'FUT' ? 'disabled' : '') + '>' + (p.type === 'FUT' ? '<option value="0">FUT</option>' : options(initStrikes.length ? initStrikes : [p.strike], p.strike)) + '</select></label>' +
-            '<label>Lots<input name="lots" type="number" min="1" max="1000" value="' + p.remainingLots + '" required></label>' +
-            '<label>Entry Price (₹)<input name="entryPrice" type="number" min="0" step="0.05" value="' + p.entry + '" required></label>' +
+          '<form class="opstra-edit-form">' +
+            '<div class="opstra-edit-top">' +
+            '<div class="opstra-side-seg">' +
+            '<button type="button" data-side="1">BUY</button>' +
+            '<button type="button" data-side="-1">SELL</button>' +
             '</div>' +
-            '<button type="submit">SAVE CHANGES</button>' +
+            '<strong>' + esc(s.symbol + ' ' + isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUT' : p.strike + ' ' + p.type)) + '</strong>' +
+            '</div>' +
+            '<label class="opstra-underline-field"><span>Select Option Strike and Option type</span>' +
+            '<select name="contract">' +
+            optChoices.map(q => {
+              const k = q.type + '|' + (q.type === 'FUT' ? 0 : q.strike);
+              const lbl = q.type === 'FUT' ? 'FUT' : q.strike + ' ' + q.type;
+              return '<option value="' + esc(k) + '" ' + (k === curKey ? 'selected' : '') + '>' + esc(lbl) + '</option>';
+            }).join('') +
+            '</select></label>' +
+            '<div class="opstra-edit-lots-wrap"><span>Lot Qty:</span>' +
+            '<div class="opstra-stepper">' +
+            '<button type="button" data-lots="-1" aria-label="Decrease lots">−</button>' +
+            '<input name="lots" type="number" min="1" max="1000" value="' + p.remainingLots + '" required>' +
+            '<button type="button" data-lots="1" aria-label="Increase lots">+</button>' +
+            '</div></div>' +
+            '<label class="opstra-underline-field"><input name="entryPrice" type="number" min="0" step="0.05" value="' + p.entry + '" required><span>Modify Entry Price</span></label>' +
+            '<div class="opstra-edit-foot">' +
+            '<button type="submit">MODIFY POSITION</button>' +
+            '<button type="button" class="opstra-btn-close-red" data-close-modal="1">CLOSE</button>' +
+            '</div>' +
             '</form>'
         );
         const f = dom.querySelector('form');
-        const refreshStrikes = () => {
-          const tp = f.elements.type.value, exp = f.elements.expiry.value;
-          if (tp === 'FUT') {
-            f.elements.strike.innerHTML = '<option value="0">FUT</option>';
-            f.elements.strike.disabled = true;
-          } else {
-            const list = strikesFor(exp, tp);
-            f.elements.strike.disabled = false;
-            f.elements.strike.innerHTML = options(list.length ? list : [p.strike], list.includes(+f.elements.strike.value) ? +f.elements.strike.value : list[0] || p.strike);
-          }
-          const q = d.records.get([s.symbol, s.cursor, exp, tp, tp === 'FUT' ? 0 : +f.elements.strike.value].join('|'));
-          if (q) f.elements.entryPrice.value = q.close;
+        function choose(n) {
+          side = n;
+          f.querySelectorAll('[data-side]').forEach(b => {
+            b.classList.toggle('selected', +b.dataset.side === side);
+            b.setAttribute('aria-pressed', String(+b.dataset.side === side));
+          });
+        }
+        choose(side);
+        f.onclick = e => {
+          if (e.target.dataset.side) choose(+e.target.dataset.side);
+          if (e.target.dataset.lots) f.elements.lots.value = Math.max(1, Math.min(1000, +f.elements.lots.value + +e.target.dataset.lots));
+          if (e.target.dataset.closeModal) close();
         };
-        f.elements.type.onchange = refreshStrikes;
-        f.elements.expiry.onchange = refreshStrikes;
-        f.elements.strike.onchange = () => {
-          const tp = f.elements.type.value, exp = f.elements.expiry.value;
-          const q = d.records.get([s.symbol, s.cursor, exp, tp, tp === 'FUT' ? 0 : +f.elements.strike.value].join('|'));
+        f.elements.contract.onchange = () => {
+          const [tp, st] = f.elements.contract.value.split('|');
+          const q = d.records.get([s.symbol, s.cursor, p.expiry, tp, +st].join('|'));
           if (q) f.elements.entryPrice.value = q.close;
         };
         f.onsubmit = guard(e => {
           e.preventDefault();
           editAtCursor();
-          const tp = f.elements.type.value;
+          const [tp, st] = f.elements.contract.value.split('|');
           change(P.modify(d, s, p.id, {
-            side: +f.elements.side.value,
+            side,
             type: tp,
-            expiry: f.elements.expiry.value,
-            strike: tp === 'FUT' ? 0 : +f.elements.strike.value,
+            expiry: p.expiry,
+            strike: tp === 'FUT' ? 0 : +st,
             lots: +f.elements.lots.value,
             entryPrice: +f.elements.entryPrice.value,
           }));
@@ -2027,24 +2313,42 @@
         });
       }
 
+      // Exact Opstra EXIT POSITION Modal (step_116_shot_1_opstra_exit_position_modal.png)
       function riskDialog(p) {
+        const oppBadge = p.side === 1 ? '<span class="opstra-opp-badge sell">SELL</span>' : '<span class="opstra-opp-badge buy">BUY</span>';
         const dom = dialog(
-          'Exit Position',
-          '<p><strong>' + esc(isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUT' : p.strike + p.type)) + '</strong> · Entry ₹ ' + trimZero(p.entry, 2) + ' · Current ₹ ' + trimZero(p.mark, 2) + '</p>' +
-            '<form>' +
+          'EXIT POSITION',
+          '<form class="opstra-exit-form">' +
+            '<div class="opstra-exit-title-row">' + oppBadge + ' <strong>' + esc(s.symbol + ' ' + isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUT' : p.strike + p.type)) + '</strong></div>' +
+            '<div class="opstra-exit-grid">' +
+            '<label class="opstra-outlined-field"><span>ENTRY PRICE</span><input type="text" value="' + trimZero(p.entry, 2) + '" readonly></label>' +
+            '<label class="opstra-outlined-field"><span>CURRENT NO. OF LOTS</span><input type="text" value="' + p.remainingLots + '" readonly></label>' +
+            '<label class="opstra-outlined-field"><span>EXIT PRICE</span><input name="exitPrice" type="number" min="0" step="0.05" value="' + (Number.isFinite(p.mark) ? p.mark : '') + '" required></label>' +
+            '<div class="opstra-exit-lots"><small>NO. OF LOTS TO EXIT</small><div class="opstra-stepper">' +
+            '<button type="button" data-lots="-1" aria-label="Decrease exit lots">−</button>' +
+            '<input name="lots" type="number" min="1" max="' + p.remainingLots + '" value="' + p.remainingLots + '" required>' +
+            '<button type="button" data-lots="1" aria-label="Increase exit lots">+</button>' +
+            '</div></div>' +
+            '</div>' +
+            '<div class="opstra-exit-foot">' +
+            '<span class="opstra-exit-ltp">LTP: ' + trimZero(p.mark, 2) + '</span>' +
+            '<button name="exit" type="submit" class="opstra-btn-outline">EXIT</button>' +
+            '</div>' +
+            '<details class="opstra-sl-details"><summary>Stop-Loss / Target Rules (optional)</summary>' +
             '<div class="opstra-fields">' +
-            '<label>Exit Lots<input name="lots" type="number" min="1" max="' + p.remainingLots + '" value="' + p.remainingLots + '"></label>' +
-            '<label>Exit Price (₹)<input name="exitPrice" type="number" min="0" step="0.05" value="' + (Number.isFinite(p.mark) ? p.mark : '') + '"></label>' +
-            '<label>Stop-Loss (optional)<input name="stopLoss" type="number" min="0" step="any" value="' + (p.risk.stopLoss ?? '') + '"></label>' +
-            '<label>Target (optional)<input name="target" type="number" min="0" step="any" value="' + (p.risk.target ?? '') + '"></label>' +
+            '<label>Stop-Loss<input name="stopLoss" type="number" min="0" step="any" value="' + (p.risk.stopLoss ?? '') + '"></label>' +
+            '<label>Target<input name="target" type="number" min="0" step="any" value="' + (p.risk.target ?? '') + '"></label>' +
             '</div>' +
-            '<div class="opstra-data-actions">' +
-            '<button name="exit" type="submit">EXIT POSITION</button>' +
-            '<button name="risk" type="submit" class="opstra-btn-outline">SAVE SL / TARGET</button>' +
-            '</div>' +
+            '<button name="risk" type="submit">SAVE SL / TARGET</button>' +
+            '</details>' +
             '</form>'
         );
         const f = dom.querySelector('form');
+        f.onclick = e => {
+          if (e.target.dataset.lots) {
+            f.elements.lots.value = Math.max(1, Math.min(p.remainingLots, +f.elements.lots.value + +e.target.dataset.lots));
+          }
+        };
         f.onsubmit = guard(e => {
           e.preventDefault();
           editAtCursor();
@@ -2067,8 +2371,7 @@
         refreshInFlight = true;
         try {
           if (d?.metadata?.quoteTiming?.startsWith('Snapshot')) {
-            const exch = fnoExch();
-            const code = isoToBrokerCode(viewExpiry);
+            const exch = fnoExch(), code = isoToBrokerCode(viewExpiry);
             if (code) {
               const snap = await brokerApi('snapshot?' + new URLSearchParams({ underlying: s.symbol, expiry: code, exch }));
               adopt(snap.dataset, null, null, true, true);
@@ -2089,10 +2392,7 @@
         const refPrice = Number.isFinite(spot) && spot > 0 ? spot : fut?.close;
         const useFut = !(Number.isFinite(spot) && spot > 0) && Number.isFinite(fut?.close);
         const opts = chainRows.filter(q => q.type === 'CE');
-        if (!opts.length || !Number.isFinite(refPrice)) {
-          msg('No option quotes available for IV chart.');
-          return;
-        }
+        if (!opts.length || !Number.isFinite(refPrice)) { msg('No option quotes available for IV chart.'); return; }
         const atmCall = [...opts].sort((a, b) => Math.abs(a.strike - refPrice) - Math.abs(b.strike - refPrice))[0];
         const histPoints = P.frames(d, s).filter(t => t <= s.cursor).map(t => {
           const sp = d.spots.get(s.symbol + '|' + t) ?? (d.byFrame.get(s.symbol + '|' + t) || []).find(x => x.type === 'FUT')?.close ?? null;
@@ -2149,6 +2449,16 @@
       }
 
       function newSimulation(preferred) {
+        // Exact Opstra behavior: if positions are currently open, clear them cleanly to start fresh!
+        if (s && d && P.valuation(d, s).positions.length > 0 && !preferred) {
+          pause();
+          persist();
+          const prevCursor = s.cursor;
+          let fresh = P.create(d, { symbol: s.symbol, start: s.start, end: s.end, ...s.settings });
+          if (prevCursor && P.frames(d, fresh).includes(prevCursor) && fresh.cursor !== prevCursor) fresh = P.advance(d, fresh, prevCursor);
+          change(fresh);
+          return;
+        }
         manualLoadSeq++;
         generation++;
         pause();
@@ -2178,7 +2488,7 @@
           f.elements.expiry.innerHTML = '';
           f.querySelector('[type=submit]').disabled = true;
           if (!startVal || !endVal || startVal > now || endVal > now || startVal > endVal) {
-            note.textContent = 'Select valid Start and End dates (on or before ' + now + ').';
+            note.textContent = 'Select valid Start and End dates (on or before ' + isoToDDMMYYYY(now) + ').';
             return;
           }
           note.textContent = 'Loading ' + choice.symbol + ' expiries…';
@@ -2221,6 +2531,7 @@
         f.onsubmit = guard(async e => {
           e.preventDefault();
           const values = Object.fromEntries(new FormData(f)), choice = instrumentChoice(values.symbol);
+          userPinnedHistoricalDate = values.start < defaultMinuteStartIST(now);
           const spanDays = (Date.parse(values.end) - Date.parse(values.start)) / 86400000;
           const submitBtn = f.querySelector('[type=submit]');
           submitBtn.disabled = true;
@@ -2228,8 +2539,8 @@
           try {
             if (archiveFallbackOnly || (!parquetMinuteAvailable && spanDays > 6 && choice.exchange === 'nse_fo')) {
               const win = resolveArchiveWindow(choice.symbol, values.start, values.end);
-              try { await loadRecorded(choice.symbol, win.start, win.end); }
-              catch { const lw = resolveArchiveWindow(choice.symbol); await loadRecorded(choice.symbol, lw.start, lw.end); }
+              try { await loadRecorded(choice.symbol, win.start, win.end, values.start); }
+              catch { const lw = resolveArchiveWindow(choice.symbol); await loadRecorded(choice.symbol, lw.start, lw.end, values.start); }
               return;
             }
             const n = ++generation;
@@ -2241,13 +2552,13 @@
               exch: choice.exchange,
             }));
             if (n !== generation) return;
-            adopt(j.dataset);
+            adopt(j.dataset, null, null, false, false, values.start);
             close();
           } catch (err) {
             if (choice.exchange === 'nse_fo') {
               try {
                 const win = resolveArchiveWindow(choice.symbol, values.start, values.end);
-                await loadRecorded(choice.symbol, win.start, win.end);
+                await loadRecorded(choice.symbol, win.start, win.end, values.start);
                 return;
               } catch {}
             }
@@ -2260,7 +2571,7 @@
 
       async function switchInstrument(value) {
         if (!s || !d) return;
-        const choice = instrumentChoice(value), cursor = s.cursor, start = s.start, end = s.end;
+        const choice = instrumentChoice(value), cursorDay = s.cursor.slice(0, 10);
         const mySwitch = ++switchSeq;
         loading = true;
         if (el('symbol-search')) el('symbol-search').disabled = true;
@@ -2270,11 +2581,11 @@
         try {
           const now = todayIST(), defaultStart = defaultMinuteStartIST(now);
           const isDifferentSymbol = choice.symbol !== s.symbol || choice.exchange !== fnoExch();
-          let reqStart = start, reqEnd = end;
-          if (!reqStart || !reqEnd || d.kind === 'daily' || (Date.parse(now) - Date.parse(reqEnd)) / 86400000 > 6 || (Date.parse(reqEnd) - Date.parse(reqStart)) / 86400000 > 6 || isDifferentSymbol) {
-            reqStart = defaultStart;
-            reqEnd = now;
-          }
+          // Preserve historical date ONLY if user explicitly picked a past date (< defaultStart)!
+          const keepHistoricalDay = userPinnedHistoricalDate && cursorDay && cursorDay < defaultStart;
+          let reqStart = keepHistoricalDay ? cursorDay : defaultStart;
+          let reqEnd = keepHistoricalDay ? (addCalendarDays(cursorDay, 6) > now ? now : addCalendarDays(cursorDay, 6)) : now;
+
           if (choice.exchange === 'bse_fo' && !brokerAuth.connected) {
             try {
               const stBse = await brokerApi('market-status?' + new URLSearchParams({ underlying: choice.symbol, exch: 'bse_fo' }));
@@ -2289,7 +2600,7 @@
           if (mySwitch !== switchSeq || request !== generation) return;
           if (Array.isArray(exp.expiryDetails)) for (const item of exp.expiryDetails) if (item.iso) brokerExpiryDetails[item.iso] = item;
           availableExpiries = [...new Set((exp.expiries || []).map(brokerCodeToIso).filter(Boolean))].sort();
-          const selected = pickPreferredBrokerExpiry(exp, isDifferentSymbol ? '' : viewExpiry, reqEnd);
+          const selected = pickPreferredBrokerExpiry(exp, isDifferentSymbol ? '' : viewExpiry, reqStart);
           if (!selected) throw Error('No available expiry for ' + choice.symbol);
           let j;
           try {
@@ -2299,11 +2610,7 @@
             j = await brokerApi('replay?' + new URLSearchParams({ underlying: choice.symbol, exch: choice.exchange, expiry: selected, start: defaultStart, end: now }));
           }
           if (mySwitch !== switchSeq || request !== generation) return;
-          adopt(j.dataset);
-          if (!isDifferentSymbol) {
-            const at = P.frames(d, s).find(t => t >= cursor && Number.isFinite(d.spots.get(s.symbol + '|' + t)));
-            if (at && at !== s.cursor) change(P.advance(d, s, at));
-          }
+          adopt(j.dataset, null, null, false, false, keepHistoricalDay ? cursorDay : '');
           msg('');
         } catch (e) {
           if (mySwitch !== switchSeq || request !== generation) return;
@@ -2317,26 +2624,22 @@
                 if (expPq.expiries?.length) {
                   availableExpiries = [...new Set(expPq.expiries.map(brokerCodeToIso).filter(Boolean))].sort();
                   const jPq = await brokerApi('replay?' + new URLSearchParams({ underlying: choice.symbol, exch: 'bse_fo', expiry: expPq.expiries[0], start: pqStart, end: pqEnd }));
-                  if (mySwitch === switchSeq) {
-                    adopt(jPq.dataset);
-                    msg('');
-                    return;
-                  }
+                  if (mySwitch === switchSeq) { adopt(jPq.dataset); msg(''); return; }
                 }
               }
             } catch {}
           }
           if (choice.exchange === 'nse_fo') {
             try {
-              const win = resolveArchiveWindow(choice.symbol, isDifferentSymbol ? '' : start, isDifferentSymbol ? '' : end);
-              try { await loadRecorded(choice.symbol, win.start, win.end); }
+              const win = resolveArchiveWindow(choice.symbol, cursorDay < defaultMinuteStartIST(todayIST()) ? cursorDay : '', '');
+              try { await loadRecorded(choice.symbol, win.start, win.end, cursorDay < defaultMinuteStartIST(todayIST()) ? cursorDay : ''); }
               catch { const lw = resolveArchiveWindow(choice.symbol); await loadRecorded(choice.symbol, lw.start, lw.end); }
               msg('');
               return;
             } catch {}
           }
           render();
-          msg(choice.symbol + ': ' + e.message, true);
+          msg(choice.symbol + ': ' + e.message, true, true);
         } finally {
           if (mySwitch === switchSeq) {
             loading = false;
@@ -2347,8 +2650,6 @@
       }
 
       // === Wire All Interactive Events ===
-
-      // Top 3 header buttons
       el('btn-new').onclick = () => newSimulation();
 
       el('btn-simulations').onclick = guard(async () => {
@@ -2367,10 +2668,7 @@
             '</div>'
         );
         dom.onclick = guard(e => {
-          if (e.target.dataset.study !== undefined) {
-            restore(rows[+e.target.dataset.study]);
-            close();
-          }
+          if (e.target.dataset.study !== undefined) { restore(rows[+e.target.dataset.study]); close(); }
         });
         const expBtn = dom.querySelector('#opstra-modal-export');
         if (expBtn) expBtn.onclick = () => { if (s) download('iwsm-simulation.json', JSON.stringify(serial())); };
@@ -2392,39 +2690,19 @@
             '<p><strong>Greeks &amp; Payoff:</strong> Implied Volatility and Option Greeks are calculated analytically via Black-Scholes (Spot basis) and Black-76 (Futures basis) with ACT/365 day count.</p>'
         );
 
-      // Unified Searchable Combobox
-      const symInput = el('symbol-search');
-      const symCaret = el('symbol-caret');
-      const symDrop = el('search-matches');
-
-      symInput.addEventListener('focus', () => {
-        comboOpen = true;
-        comboFilter = '';
-        symInput.select();
-        renderComboDropdown();
-      });
-      symInput.addEventListener('input', e => {
-        comboOpen = true;
-        comboFilter = e.target.value || '';
-        renderComboDropdown();
-      });
+      // Searchable Combobox
+      const symInput = el('symbol-search'), symCaret = el('symbol-caret'), symDrop = el('search-matches');
+      symInput.addEventListener('focus', () => { closeCalendars(); comboOpen = true; comboFilter = ''; symInput.select(); renderComboDropdown(); });
+      symInput.addEventListener('input', e => { comboOpen = true; comboFilter = e.target.value || ''; renderComboDropdown(); });
       symInput.addEventListener('keydown', guard(async e => {
-        if (e.key === 'Escape') {
-          closeCombo(true);
-          symInput.blur();
-        } else if (e.key === 'Enter') {
+        if (e.key === 'Escape') { closeCombo(true); symInput.blur(); }
+        else if (e.key === 'Enter') {
           e.preventDefault();
           const q = (symInput.value || '').trim();
           if (!q) { closeCombo(true); return; }
           let matches = findMatchingInstruments(q);
-          if (!matches.length) {
-            await refreshInstruments().catch(() => {});
-            matches = findMatchingInstruments(q);
-          }
-          if (!matches.length) {
-            msg('No F&O contract matches "' + q.toUpperCase() + '".', true);
-            return;
-          }
+          if (!matches.length) { await refreshInstruments().catch(() => {}); matches = findMatchingInstruments(q); }
+          if (!matches.length) { msg('No F&O contract matches "' + q.toUpperCase() + '".', true, true); return; }
           const picked = matches[0].exchange + '|' + matches[0].symbol;
           closeCombo(false);
           symInput.value = matches[0].symbol;
@@ -2433,83 +2711,94 @@
         }
       }));
       symCaret.addEventListener('click', () => {
-        if (comboOpen) {
-          closeCombo(true);
-        } else {
-          comboOpen = true;
-          comboFilter = '';
-          symInput.focus();
-          renderComboDropdown();
-        }
+        closeCalendars();
+        if (comboOpen) closeCombo(true);
+        else { comboOpen = true; comboFilter = ''; symInput.focus(); renderComboDropdown(); }
       });
       symDrop.addEventListener('click', guard(async e => {
         const btn = e.target.closest('[data-pick-symbol]');
         if (!btn) return;
-        const picked = btn.dataset.pickSymbol;
-        const ch = instrumentChoice(picked);
+        const picked = btn.dataset.pickSymbol, ch = instrumentChoice(picked);
         closeCombo(false);
         symInput.value = ch.symbol;
         await switchInstrument(picked);
       }));
-      document.addEventListener('click', e => {
-        if (comboOpen && !el('combobox')?.contains(e.target)) closeCombo(true);
-      });
       el('symbol-select').onchange = guard(async () => { await switchInstrument(el('symbol-select').value); });
 
-      // Dates & Expiry & Record
-      el('start-date').onchange = guard(async () => {
-        const day = el('start-date').value, now = todayIST();
-        if (!day || day > now) { render(); return; }
-        const at = P.frames(d, s).find(t => t.startsWith(day));
-        if (at) { change(P.advance(d, s, at)); return; }
-        const exch = fnoExch(), clampedEnd = addCalendarDays(day, 6) > now ? now : addCalendarDays(day, 6);
-        const reqGen = ++generation;
-        pause();
-        msg('Loading ' + s.symbol + ' for ' + day + '…', true);
-        try {
-          const exp = await brokerApi('expiries?' + new URLSearchParams({ underlying: s.symbol, exch, start: day, end: clampedEnd }));
-          if (reqGen !== generation) return;
-          availableExpiries = [...new Set((exp.expiries || []).map(brokerCodeToIso).filter(Boolean))].sort();
-          const chosenExp = pickPreferredBrokerExpiry(exp, viewExpiry, clampedEnd);
-          if (chosenExp) {
-            const j = await brokerApi('replay?' + new URLSearchParams({ underlying: s.symbol, exch, expiry: chosenExp, start: day, end: clampedEnd }));
-            if (reqGen !== generation) return;
-            adopt(j.dataset);
-            msg('');
+      // Opstra Calendar Date Inputs (click opens popover immediately; typing + Enter also works!)
+      for (const which of ['start', 'payoff']) {
+        const inp = el(which + '-date');
+        const pop = el(which + '-cal');
+        inp.addEventListener('click', e => {
+          e.stopPropagation();
+          closeCombo(true);
+          openCalendar(which);
+        });
+        inp.addEventListener('keydown', guard(async e => {
+          if (e.key === 'Escape') { closeCalendars(); render(); }
+          else if (e.key === 'Enter') {
+            e.preventDefault();
+            const parsed = parseUserDate(inp.value);
+            closeCalendars();
+            if (parsed) {
+              if (which === 'start') await selectStartDate(parsed);
+              else selectPayoffDate(parsed);
+            } else {
+              render();
+            }
+          }
+        }));
+        pop.addEventListener('click', guard(async e => {
+          e.stopPropagation();
+          const nav = e.target.closest('[data-cal-nav]');
+          if (nav && activeCalendar) {
+            const delta = +nav.dataset.calNav;
+            if (activeCalendar.mode === 'days') {
+              activeCalendar.month += delta;
+              if (activeCalendar.month < 0) { activeCalendar.month = 11; activeCalendar.year--; }
+              if (activeCalendar.month > 11) { activeCalendar.month = 0; activeCalendar.year++; }
+            } else if (activeCalendar.mode === 'months') {
+              activeCalendar.year += delta;
+            }
+            renderCalendarPopover();
             return;
           }
-        } catch {}
-        if (exch === 'nse_fo') {
-          try {
-            const win = resolveArchiveWindow(s.symbol, day, clampedEnd);
-            await loadRecorded(s.symbol, win.start, win.end);
-            const jumpFrame = P.frames(d, s).find(t => t.slice(0, 10) >= day) || P.frames(d, s)[0];
-            if (jumpFrame && jumpFrame !== s.cursor) change(P.advance(d, s, jumpFrame));
-            msg('');
+          if (e.target.closest('[data-cal-mode-toggle]') && activeCalendar) {
+            activeCalendar.mode = activeCalendar.mode === 'days' ? 'months' : activeCalendar.mode === 'months' ? 'years' : 'days';
+            renderCalendarPopover();
             return;
-          } catch {}
-        }
-        render();
-        msg('No data available on ' + day + '.');
+          }
+          const mBtn = e.target.closest('[data-cal-month]');
+          if (mBtn && activeCalendar) {
+            activeCalendar.month = +mBtn.dataset.calMonth;
+            activeCalendar.mode = 'days';
+            renderCalendarPopover();
+            return;
+          }
+          const yBtn = e.target.closest('[data-cal-year]');
+          if (yBtn && activeCalendar) {
+            activeCalendar.year = +yBtn.dataset.calYear;
+            activeCalendar.mode = 'months';
+            renderCalendarPopover();
+            return;
+          }
+          const dBtn = e.target.closest('[data-cal-iso]');
+          if (dBtn && !dBtn.disabled) {
+            const iso = dBtn.dataset.calIso;
+            closeCalendars();
+            if (which === 'start') await selectStartDate(iso);
+            else selectPayoffDate(iso);
+          }
+        }));
+      }
+
+      document.addEventListener('click', e => {
+        if (comboOpen && !el('combobox')?.contains(e.target)) closeCombo(true);
+        if (activeCalendar && !el('start-date-wrap')?.contains(e.target) && !el('payoff-date-wrap')?.contains(e.target)) closeCalendars();
       });
 
-      el('payoff-date').onchange = guard(() => {
-        const next = el('payoff-date').value;
-        try {
-          A.analyze(d, s, { basis, expiry: viewExpiry, payoffDate: next });
-          payoffDate = next;
-          render();
-        } catch (e) {
-          render();
-          throw e;
-        }
-      });
-
-      el('expiry-select').onchange = guard(async () => {
-        pause();
-        await switchExpiry(el('expiry-select').value);
-      });
-
+      // Expiry & Record
+      el('expiry-select').onchange = guard(async () => { pause(); await switchExpiry(el('expiry-select').value); });
       el('btn-record').onclick = guard(async () => {
         recording = !recording;
         await persist();
@@ -2520,10 +2809,7 @@
 
       // 13 Playback Controls
       host.querySelectorAll('[data-mins]').forEach(b => {
-        b.onclick = guard(async () => {
-          pause();
-          await frameStep(+b.dataset.mins);
-        });
+        b.onclick = guard(async () => { pause(); await frameStep(+b.dataset.mins); });
       });
 
       el('btn-play').onclick = guard(async () => {
@@ -2541,52 +2827,30 @@
       });
 
       el('timeframe').onchange = guard(() => setTimeframe(+el('timeframe').value));
-      el('speed').onchange = () => {
-        const was = timer;
-        pause();
-        if (was) el('btn-play').click();
-      };
+      el('speed').onchange = () => { const was = timer; pause(); if (was) el('btn-play').click(); };
 
-      // Strategies, IV Chart & Get Option Chain
+      // IV Chart, Inline Strategies Panel & Get Option Chain
       el('btn-iv-chart').onclick = () => renderIvAnalyticsModal();
 
       el('btn-strategies').onclick = () => {
-        const dom = dialog(
-          'Strategies',
-          '<div class="opstra-data-actions" id="opstra-categories">' +
-            '<button type="button" data-outlook="All">All</button>' +
-            '<button type="button" data-outlook="Bullish">Bullish</button>' +
-            '<button type="button" data-outlook="Bearish">Bearish</button>' +
-            '<button type="button" data-outlook="Neutral">Non-Directional</button>' +
-            '</div>' +
-            '<form>' +
-            '<div class="opstra-fields">' +
-            '<label>Search Strategy<input type="search" name="filter" placeholder="Straddle, Iron Condor, Spread…"></label>' +
-            '<label>Lots<input name="lots" type="number" min="1" max="500" value="1" required></label>' +
-            '</div>' +
-            '<label class="opstra-strat-select-wrap">Select Strategy<select name="template" size="8">' +
-            E.templates.map((t, i) => '<option value="' + i + '" ' + (i === 0 ? 'selected' : '') + '>' + esc(t.name + ' (' + t.outlook + ')') + '</option>').join('') +
-            '</select></label>' +
-            '<button type="submit">ADD STRATEGY</button>' +
-            '</form>'
-        );
-        const f = dom.querySelector('form');
-        let activeOutlook = 'All';
-        function filterTemplates() {
-          const q = (f.elements.filter.value || '').trim().toLowerCase();
-          const filtered = E.templates.map((t, i) => ({ t, i })).filter(({ t }) => (activeOutlook === 'All' || t.outlook === activeOutlook) && (!q || t.name.toLowerCase().includes(q)));
-          f.elements.template.innerHTML = filtered.map(({ t, i }, idx) => '<option value="' + i + '" ' + (idx === 0 ? 'selected' : '') + '>' + esc(t.name + ' (' + t.outlook + ')') + '</option>').join('');
-        }
-        dom.querySelector('#opstra-categories').onclick = e => { if (e.target.dataset.outlook) { activeOutlook = e.target.dataset.outlook; filterTemplates(); } };
-        f.elements.filter.oninput = filterTemplates;
-        f.onsubmit = guard(e => {
-          e.preventDefault();
-          editAtCursor();
-          const tplIdx = +f.elements.template.value;
-          change(root.IWSMPaperTemplates.apply(d, s, { index: tplIdx, lots: +f.elements.lots.value, expiry: viewExpiry }));
-          close();
-        });
+        stratPanelOpen = !stratPanelOpen;
+        renderStrategiesPanel();
       };
+      el('strat-cats').onclick = e => {
+        const btn = e.target.closest('[data-outlook]');
+        if (!btn) return;
+        stratOutlook = btn.dataset.outlook;
+        renderStrategiesPanel();
+      };
+      el('strat-cards').onclick = guard(e => {
+        const card = e.target.closest('[data-tpl-idx]');
+        if (!card) return;
+        const tplIdx = +card.dataset.tplIdx;
+        editAtCursor();
+        change(root.IWSMPaperTemplates.apply(d, s, { index: tplIdx, lots: Math.max(1, +el('chain-lots').value || 1), expiry: viewExpiry }));
+        stratPanelOpen = false;
+        renderStrategiesPanel();
+      });
 
       el('btn-get-chain').onclick = () => {
         const x = el('chain-section');
@@ -2595,7 +2859,7 @@
         if (!x.hidden) x.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       };
 
-      // Middle Section controls
+      // Middle Section Controls
       el('btn-reset').onclick = guard(() => {
         pause();
         persist();
@@ -2611,25 +2875,16 @@
         const p = P.valuation(d, s).positions[+node.dataset.position];
         if (!p) return;
         const act = node.dataset.act;
-        if (act === 'toggle') {
-          editAtCursor();
-          change(P.toggle(d, s, p.id, p.enabled === false));
-        } else if (act === 'edit') {
-          editLegDialog(p);
-        } else if (act === 'reverse') {
-          editAtCursor();
-          change(P.modify(d, s, p.id, { side: -p.side }));
-        } else if (act === 'remove') {
-          editAtCursor();
-          change(P.remove(d, s, p.id));
-        } else if (act === 'risk') {
+        if (act === 'toggle') { editAtCursor(); change(P.toggle(d, s, p.id, p.enabled === false)); }
+        else if (act === 'edit') editLegDialog(p);
+        else if (act === 'reverse') { editAtCursor(); change(P.modify(d, s, p.id, { side: -p.side })); }
+        else if (act === 'remove') { editAtCursor(); change(P.remove(d, s, p.id)); }
+        else if (act === 'risk') {
           if (p.expiry < s.cursor.slice(0, 10)) {
             const at = P.frames(d, s).filter(t => t.slice(0, 10) <= p.expiry && d.records.has([s.symbol, t, p.expiry, p.type, p.type === 'FUT' ? 0 : p.strike].join('|'))).at(-1);
             if (!at) throw Error('Return to an observed quote before expiry to exit.');
             change(P.advance(d, s, at));
-          } else {
-            riskDialog(p);
-          }
+          } else riskDialog(p);
         }
       });
 
@@ -2642,29 +2897,22 @@
         };
       });
 
-      el('basis-toggle').onchange = () => {
-        basis = el('basis-toggle').checked ? 'future' : 'spot';
-        render();
-      };
+      el('basis-toggle').onchange = () => { basis = el('basis-toggle').checked ? 'future' : 'spot'; render(); };
       el('btn-refresh').onclick = guard(() => refreshPayoffAndQuotes());
 
-      // Option Chain interactions & Pagination
+      // Option Chain & Pagination
       el('chain-body').onclick = guard(e => {
         const b = e.target.closest('[data-quote]');
         if (!b || b.disabled) return;
         ticket(chainRows[+b.dataset.quote], 1);
       });
-      for (const [id, side] of [['btn-fut-buy', 1], ['btn-fut-sell', -1]]) {
-        el(id).onclick = guard(() => ticket(currentFuture(), side));
-      }
-      for (const [id, dir] of [['lot-minus', -1], ['lot-plus', 1]]) {
-        el(id).onclick = () => { el('chain-lots').value = Math.max(1, Math.min(1000, (+el('chain-lots').value || 1) + dir)); };
-      }
+      for (const [id, side] of [['btn-fut-buy', 1], ['btn-fut-sell', -1]]) el(id).onclick = guard(() => ticket(currentFuture(), side));
+      for (const [id, dir] of [['lot-minus', -1], ['lot-plus', 1]]) el(id).onclick = () => { el('chain-lots').value = Math.max(1, Math.min(1000, (+el('chain-lots').value || 1) + dir)); };
       el('chain-page-size').onchange = e => { chainPageSize = e.target.value; chainPage = 1; render(); };
       el('chain-prev').onclick = () => { if (chainPage > 1) { chainPage--; render(); } };
       el('chain-next').onclick = () => { chainPage++; render(); };
 
-      // Left-Edge Floating Quick-Add Drawer
+      // Left-Edge Quick-Add Drawer
       function setDrawerOpen(next) {
         drawerOpen = Boolean(next);
         el('quick-drawer').hidden = !drawerOpen;
@@ -2712,10 +2960,7 @@
         },
         open: async () => { db = await Store.open(); },
         latest: () => db.latest(),
-        restore(savedStudy) {
-          restoredFromStorage = true;
-          restore(savedStudy);
-        },
+        restore(savedStudy) { restoredFromStorage = true; restore(savedStudy); },
         save: persist,
         revision: () => generation,
         onError: e => msg(e.message),

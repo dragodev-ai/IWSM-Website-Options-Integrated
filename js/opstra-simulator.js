@@ -1,4 +1,4 @@
-/* IWSM Options Simulator shell — Exact Opstra layout & zero clutter, styled in IWSM Light & Dark website theme. */
+/* IWSM Options Simulator shell — Exact Opstra layout, interactive date calendars & inline strategy cards, styled in IWSM Light & Dark website theme. */
 (function (root) {
   'use strict';
 
@@ -18,10 +18,10 @@
           </div>
         </header>
 
-        <!-- Transient status toast (hidden when idle) -->
+        <!-- Transient status / liquidity notice (hidden when idle) -->
         <p class="opstra-status" id="opstra-status" role="status" aria-live="polite" hidden></p>
 
-        <!-- Card 1: Underlying Combobox, 5 Info Pills & 2 Date Pickers -->
+        <!-- Card 1: Underlying Combobox, 5 Info Pills & 2 Opstra Calendar Date Pickers -->
         <section class="opstra-meta-strip" aria-label="Underlying and Simulation Dates">
           <div class="opstra-meta-top">
             <div class="opstra-combobox" id="opstra-combobox">
@@ -58,14 +58,34 @@
             </div>
 
             <div class="opstra-dates-block">
-              <div class="opstra-date-field">
+              <div class="opstra-date-field" id="opstra-start-date-wrap">
                 <span class="opstra-date-top-label">Date</span>
-                <input type="date" class="opstra-date-input" id="opstra-start-date" aria-label="Select Start Date">
+                <input
+                  type="text"
+                  class="opstra-date-input"
+                  id="opstra-start-date"
+                  placeholder="DD-MM-YYYY"
+                  aria-label="Select Start Date"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  autocomplete="off"
+                >
+                <div class="opstra-cal-popover" id="opstra-start-cal" role="dialog" aria-label="Start Date Calendar" hidden></div>
                 <span class="opstra-helper-text">Select Start Date</span>
               </div>
-              <div class="opstra-date-field">
+              <div class="opstra-date-field" id="opstra-payoff-date-wrap">
                 <span class="opstra-date-top-label">Date</span>
-                <input type="date" class="opstra-date-input" id="opstra-payoff-date" aria-label="Select Pay-off Date">
+                <input
+                  type="text"
+                  class="opstra-date-input"
+                  id="opstra-payoff-date"
+                  placeholder="DD-MM-YYYY"
+                  aria-label="Select Pay-off Date"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  autocomplete="off"
+                >
+                <div class="opstra-cal-popover opstra-cal-align-right" id="opstra-payoff-cal" role="dialog" aria-label="Pay-off Date Calendar" hidden></div>
                 <span class="opstra-helper-text">Select Pay-off Date</span>
               </div>
             </div>
@@ -135,10 +155,20 @@
           <div class="opstra-clock-spacer" aria-hidden="true"></div>
           <div class="opstra-sim-clock" id="opstra-sim-clock">Loading…</div>
           <div class="opstra-clock-actions">
-            <button type="button" class="opstra-btn-navy" id="opstra-btn-strategies">STRATEGIES</button>
+            <button type="button" class="opstra-btn-navy" id="opstra-btn-strategies" aria-expanded="false">STRATEGIES</button>
             <button type="button" class="opstra-btn-navy" id="opstra-btn-get-chain" aria-expanded="true">GET OPTION CHAIN</button>
           </div>
         </div>
+
+        <!-- Inline Expandable Strategies Panel (Exact Opstra: Bullish / Bearish / Non-Directional + SVG Payoff Cards) -->
+        <section class="opstra-strat-panel" id="opstra-strategies-panel" aria-label="Predefined Option Strategies" hidden>
+          <div class="opstra-strat-cats" id="opstra-strat-cats" role="tablist" aria-label="Strategy outlook">
+            <button type="button" class="opstra-strat-cat opstra-cat-bull active" data-outlook="Bullish" role="tab" aria-selected="true">BULLISH</button>
+            <button type="button" class="opstra-strat-cat opstra-cat-bear" data-outlook="Bearish" role="tab" aria-selected="false">BEARISH</button>
+            <button type="button" class="opstra-strat-cat opstra-cat-neutral" data-outlook="Neutral" role="tab" aria-selected="false">NON-DIRECTIONAL</button>
+          </div>
+          <div class="opstra-strat-cards" id="opstra-strat-cards"></div>
+        </section>
 
         <!-- Middle Section: Strategy Positions & Payoff / Greeks / P&L (Hidden until >= 1 position exists) -->
         <div class="opstra-middle-section" id="opstra-middle-section" hidden>

@@ -138,7 +138,7 @@ def rebuild_fno_all_archive(archive_root: Path, log_file: Path | None = None) ->
     if not entries:
         raise RuntimeError(f"No downloaded NSE bhavcopies available in {archive_root}")
 
-    recent = entries[-7:]
+    recent = entries[-25:]
     dates = [e["date"] for e in recent]
     date_to_idx = {d: i for i, d in enumerate(dates)}
     today_iso = datetime.now(IST).strftime("%Y-%m-%d")
@@ -205,9 +205,11 @@ def rebuild_fno_all_archive(archive_root: Path, log_file: Path | None = None) ->
                 futs = [r[3] for r in rows if r[1] == "FUT" and r[3] > 0]
                 ref_spot = futs[0] if futs else 0
             all_st = sorted({r[2] for r in rows if r[1] != "FUT" and r[0] in keep_exps})
-            if len(all_st) > 25 and ref_spot > 0:
+            is_recent_day = d_idx >= max(0, len(dates) - 7)
+            half_w = 12 if is_recent_day else 8
+            if len(all_st) > (half_w * 2 + 1) and ref_spot > 0:
                 atm_i = min(range(len(all_st)), key=lambda i: abs(all_st[i] - ref_spot))
-                keep_strikes = set(all_st[max(0, atm_i - 12) : atm_i + 13])
+                keep_strikes = set(all_st[max(0, atm_i - half_w) : atm_i + half_w + 1])
             else:
                 keep_strikes = set(all_st)
 

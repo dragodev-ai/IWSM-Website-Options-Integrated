@@ -116,17 +116,22 @@
     const mixed = positions.some(p => p.expiry !== expiry);
     let risk = {available:false, mixed, maxProfit:null, maxLoss:null, breaks:[], label:'Gross expiry risk unavailable for mixed expiries. Review the model payoff curve instead.'};
     let mixedExpiryEstimate = null;
-    if (!mixed) {
+    if (!mixed && isExpiryPayoff) {
       const metrics = E.metrics({spot, lotSize:1, iv:models.find(model => model.p.type !== 'FUT' && valid(model))?.iv * 100 || 18, rate:rate * 100, dividend:q * 100, legs:positions.map(p => ({enabled:true, type:p.type, side:p.side, lots:p.remainingUnits, strike:p.strike, premium:p.entry, days:days(p)}))});
       risk = {available:true, mixed:false, maxProfit:metrics.maxProfit, maxLoss:metrics.maxLoss, breaks:metrics.breaks, label:'Gross expiry risk for remaining open positions only, before costs and excluding realized trades.'};
     } else {
       const expVals = curve.map(c => c.expiry).filter(finite);
       if (expVals.length) {
+        const expMetrics = !mixed
+          ? E.metrics({spot, lotSize:1, iv:models.find(model => model.p.type !== 'FUT' && valid(model))?.iv * 100 || 18, rate:rate * 100, dividend:q * 100, legs:positions.map(p => ({enabled:true, type:p.type, side:p.side, lots:p.remainingUnits, strike:p.strike, premium:p.entry, days:days(p)}))})
+          : null;
         mixedExpiryEstimate = {
-          maxProfit: Math.max(...expVals),
-          maxLoss: Math.max(0, -Math.min(...expVals)),
+          maxProfit: expMetrics ? expMetrics.maxProfit : Math.max(...expVals),
+          maxLoss: expMetrics ? expMetrics.maxLoss : Math.max(0, -Math.min(...expVals)),
           breaks: curveBreakevens(curve),
-          label: 'Model estimate across ±15% range at earliest expiry (' + expiry + ')',
+          label: !isExpiryPayoff
+            ? 'Model curve at selected pay-off date (' + payoffDate + ')'
+            : 'Model estimate across ±15% range at earliest expiry (' + expiry + ')',
         };
       }
     }
