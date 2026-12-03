@@ -371,7 +371,11 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
             if kind == 'minute':
                 try:
                     end_dt = datetime.strptime(eff_end, '%Y-%m-%d').date() if eff_end else datetime.now(IST).date()
-                    if (datetime.now(IST).date() - end_dt).days <= 4:
+                    mkt_now = market_status_ist()
+                    allow_live_1m = includes_live_day or (
+                        not mkt_now['isOpen'] and 0 <= (datetime.now(IST).date() - end_dt).days <= 3
+                    )
+                    if allow_live_1m:
                         nse_ds = await nse_live.intraday_minute_dataset(
                             underlying,
                             expiry,
@@ -517,7 +521,10 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
         if underlying == 'NIFTY' and exch == 'nse_fo' and error.status_code in (401, 403, 404, 422, 429, 500, 502, 503, 504):
             try:
                 result = backup.load(expiry, start, eff_end, kind)
-                result['dataset'].setdefault('metadata', {})['dataSourceStatus'] = 'HISTORICAL'
+                ds_b = result.get('dataset') or {}
+                ds_b.setdefault('metadata', {})['dataSourceStatus'] = 'HISTORICAL'
+                if 'live' in str(ds_b.get('source', '')).lower():
+                    ds_b['source'] = 'Local NIFTY Historical Option-Chain Archive'
                 result['notice'] = 'Showing local ' + result['resolution'] + ' option-chain archive as of ' + result['asOf'] + '.'
                 return result
             except (ValueError, OSError, sqlite3.Error):
@@ -1179,11 +1186,11 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
     ):
         sym = str(underlying or 'NIFTY').strip().upper()
         exch_norm = str(exch or 'nse_fo').strip().lower()
-        if not re.fullmatch(r'[A-Z0-9&._-]{1,30}', sym) or exch_norm not in ('nse_fo', 'bse_fo', 'mcx_fo'):
+        if not re.fullmatch(r'[A-Z0-9&._ -]{1,40}', sym) or exch_norm not in ('nse_fo', 'bse_fo', 'mcx_fo'):
             raise HTTPException(422, 'Invalid underlying symbol or exchange.')
-        supported_intervals = {1, 5, 13, 15, 16, 30, 60, 120, 1440}
+        supported_intervals = {1, 3, 5, 10, 13, 15, 16, 30, 60, 120, 1440}
         if interval not in supported_intervals:
-            raise HTTPException(422, f'Unsupported timeframe interval {interval}m. Supported: 1, 5, 13, 15, 16, 30, 60, 120, 1440.')
+            raise HTTPException(422, f'Unsupported timeframe interval {interval}m. Supported: 1, 3, 5, 10, 13, 15, 16, 30, 60, 120, 1440.')
         today_iso = datetime.now(IST).strftime('%Y-%m-%d')
         s_iso = start or today_iso
         e_iso = end or s_iso
@@ -1287,6 +1294,50 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                             }
                         if drows:
                             sources_used.append('NIFTY 5-Year Daily OHLC')
+            except Exception:
+                pass
+
+        # 4. Live NSE 1-minute intraday spot series (for all 218+ NSE F&O stocks & indices)
+        if (
+            not by_ts
+            and interval < 1440
+            and exch_norm == 'nse_fo'
+            and provider in ('hybrid', 'nse')
+            and getattr(app.state, 'local_owner_mode', False)
+            and not getattr(broker, '_has_mock_transport', False)
+        ):
+            try:
+                mkt_u = market_status_ist()
+                e_dt_u = datetime.strptime(e_iso, '%Y-%m-%d').date()
+                allow_live_spot = e_iso >= today_iso or (not mkt_u['isOpen'] and 0 <= (datetime.now(IST).date() - e_dt_u).days <= 3)
+                if allow_live_spot:
+                    spot_pts = await nse_live.fetch_spot_intraday(sym, s_iso, e_iso)
+                    added_live = 0
+                    for ts_s, val in spot_pts.items():
+                        if val and val > 0 and '09:15' <= ts_s[11:16] <= '15:30':
+                            by_ts[ts_s] = {'timestamp': ts_s, 'open': val, 'high': val, 'low': val, 'close': val, 'volume': None}
+                            added_live += 1
+                    if added_live:
+                        sources_used.append('NSE Live 1m Intraday Spot')
+            except Exception:
+                pass
+
+        # 5. Local verified NSE derivatives archive daily underlying close (for all 218+ NSE F&O stocks on 1D)
+        if not by_ts and interval == 1440 and exch_norm == 'nse_fo' and nse_archive and nse_archive.available():
+            try:
+                arch_rows = await asyncio.to_thread(nse_archive.underlying_series, sym, s_iso, e_iso)
+                for r in arch_rows:
+                    ts_d = r['timestamp']
+                    by_ts[ts_d] = {
+                        'timestamp': ts_d,
+                        'open': float(r['open']),
+                        'high': float(r['high']),
+                        'low': float(r['low']),
+                        'close': float(r['close']),
+                        'volume': None,
+                    }
+                if arch_rows:
+                    sources_used.append(f'Local Verified NSE Archive Daily ({sym})')
             except Exception:
                 pass
 

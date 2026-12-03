@@ -161,15 +161,24 @@
 
 .hm-field select,
 .hm-search-wrap input {
-  min-height: 34px;
-  height: 34px;
-  padding: 4px 8px;
+  min-height: 36px;
+  height: auto;
+  padding: 5px 10px;
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.3;
   border-radius: 7px;
   background: var(--soft);
   border: 1px solid var(--border);
   color: var(--ink);
+}
+
+@media (max-width: 900px) {
+  .hm-field select,
+  .hm-search-wrap input {
+    min-height: 44px;
+    padding: 7px 12px;
+  }
 }
 
 .hm-field select:hover,

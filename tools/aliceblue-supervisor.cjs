@@ -23,12 +23,24 @@ function health() {
   });
 }
 
+function resolvePython(folder) {
+  const candidates = [
+    process.env.IWSM_PYTHON_PATH,
+    path.join(folder, '.venv/Scripts/python.exe'),
+    path.join(folder, '.venv/bin/python'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return 'python';
+}
+
 function launch() {
   const folder = path.resolve(__dirname, '../backend/aliceblue');
-  const python = path.join(folder, '.venv/Scripts/python.exe');
-  if (!fs.existsSync(python)) throw Error('Market-data local Python environment is unavailable');
+  const python = resolvePython(folder);
   const child = spawn(python, [path.join(folder, 'run_local.py')], {
     cwd: folder,
+    env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
     windowsHide: true,
     stdio: 'ignore',
   });

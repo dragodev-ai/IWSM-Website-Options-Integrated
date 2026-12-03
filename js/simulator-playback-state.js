@@ -1,6 +1,6 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.IWSMSimulatorPlayback=factory();})(typeof globalThis!=='undefined'?globalThis:this,function(){
  'use strict';
- const ALL_TIMEFRAMES=[1,5,13,15,16,30,60,120,1440];
+ const ALL_TIMEFRAMES=[1,3,5,10,13,15,16,30,60,120,1440];
  function describe({kind,frames=[],cursor,exchange='nse_fo',base=1,activeTimeframe=5}){
   const single=frames.length<2,atEnd=cursor===frames.at(-1),atStart=cursor===frames[0];
   const supported=single?[]:kind==='daily'?[1440]:ALL_TIMEFRAMES.filter(n=>n===1440||(n>=base&&(n%base===0||base===1)));
@@ -13,7 +13,7 @@
    :atEnd
    ?'End of loaded window ('+tfLabel+' chart active). Replay restarts from the first recorded timestamp.'
    :'Intraday '+base+'-minute option-chain prices active · '+tfLabel+' timeframe synchronized.';
-  return {single,atEnd,atStart,supported,selectableTimeframes:[1,5,13,15,16,30,60,1440],canPlay:!single,restart:!single&&atEnd,action,notice};
+  return {single,atEnd,atStart,supported,selectableTimeframes:[1,3,5,10,13,15,16,30,60,1440],canPlay:!single,restart:!single&&atEnd,action,notice};
  }
  return {describe,ALL_TIMEFRAMES};
 });

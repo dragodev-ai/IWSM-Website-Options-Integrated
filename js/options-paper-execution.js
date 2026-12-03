@@ -136,10 +136,13 @@
           if(!finite(nextEntry))throw Error('Quote unavailable for edited contract; specify an entry premium or pick a quoted strike.');
           const nextSide=e.spec.side??p.side;
           const units=nextLots*lotSize,cost=fee(e.settings,nextEntry,units);
+          const closedLots=Math.max(0,p.lots-p.remainingLots);
+          const closedEntryCost=closedLots>0&&p.lots>0?p.entryCost*closedLots/p.lots:0;
+          const priorExitCosts=Math.max(0,p.costs-p.entryCost);
           p.type=nextType;p.expiry=nextExpiry;p.strike=nextStrike;p.side=nextSide;
-          p.lots=nextLots;p.remainingLots=nextLots;p.unitsPerLot=lotSize;
+          p.lots=closedLots+nextLots;p.remainingLots=nextLots;p.unitsPerLot=lotSize;
           p.entry=nextEntry;p.customEntry=e.spec.entryPrice!==undefined||Boolean(p.customEntry);
-          p.entryCost=cost;p.costs=cost;p.realized=0;
+          p.entryCost=closedEntryCost+cost;p.costs=closedEntryCost+priorExitCosts+cost;
           p.highWater=q?.close??nextEntry;p.lowWater=p.highWater;
         }
         else{

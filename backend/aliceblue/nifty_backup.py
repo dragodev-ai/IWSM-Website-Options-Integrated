@@ -1,10 +1,11 @@
 """Indexed counterpart of the 5-year NIFTY Excel export; no token or authentication storage."""
-import gzip, json, sqlite3, re, time
+import gzip, json, os, sqlite3, re, time
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import date, datetime
 
-DEFAULT_ROOT = Path(__file__).resolve().parents[2] / 'market-data/nifty-backup'
+_MARKET_DATA_DIR = Path(os.environ['IWSM_MARKET_DATA_DIR']) if os.environ.get('IWSM_MARKET_DATA_DIR') else (Path(__file__).resolve().parents[2] / 'market-data')
+DEFAULT_ROOT = _MARKET_DATA_DIR / 'nifty-backup'
 
 
 def _historical_nifty_lot_size(expiry_iso: str) -> int:

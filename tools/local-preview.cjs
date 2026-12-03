@@ -3,13 +3,95 @@
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const enquiryConfigPath = process.env.IWSM_ENQUIRY_CONFIG || path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'IWSM', 'monthly-enquiries.json');
-const enquiryRoute = require('./enquiry-preview-handler.cjs').createPreviewHandler({ websiteRoot: root, configPath: enquiryConfigPath });
-const loginRoute = require('./login-preview-handler.cjs')({ websiteRoot: root, configPath: enquiryConfigPath });
-const nseHistory = require(root + '/netlify/functions/nse-history.js').handler;
-const finstack = require(root + '/netlify/functions/finstack-data.js').handler;
-const stockMarket = require(root + '/netlify/functions/indian-stock-market.js').handler;
-const quote = require(root + '/netlify/functions/marketstack-quotes.js').handler;
-const indianReference = require(root + '/netlify/functions/bharatstock-reference.js').handler;
+
+function optionalRequire(modPath) {
+  try { return require(modPath); } catch (err) {
+    if (err && err.code === 'MODULE_NOT_FOUND') return null;
+    throw err;
+  }
+}
+
+function loadPrivateEnquiryEnv(configPath) {
+  const env = { ...process.env };
+  try {
+    const acctPath = path.join(root, 'js/account-config.js');
+    if (fs.existsSync(acctPath)) {
+      const publicSource = fs.readFileSync(acctPath, 'utf8');
+      env.SUPABASE_URL = env.SUPABASE_URL || publicSource.match(/url\s*:\s*['"]([^'"]+)['"]/)?.[1];
+      env.SUPABASE_ANON_KEY = env.SUPABASE_ANON_KEY || publicSource.match(/key\s*:\s*['"]([^'"]+)['"]/)?.[1];
+    }
+    if (configPath && path.isAbsolute(configPath) && fs.existsSync(configPath)) {
+      const resolved = fs.realpathSync(configPath), rootReal = fs.realpathSync(root);
+      const rel = path.relative(rootReal, resolved);
+      if (rel && (rel.startsWith('..' + path.sep) || rel === '..' || path.isAbsolute(rel)) && fs.statSync(resolved).size <= 8192) {
+        const parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+        for (const k of ['IWSM_MONTHLY_SCRIPT_URL', 'IWSM_MONTHLY_SCRIPT_TOKEN', 'IWSM_ENQUIRY_ORIGIN']) {
+          if (typeof parsed?.[k] === 'string' && !env[k]) env[k] = parsed[k];
+        }
+      }
+    }
+  } catch {}
+  return env;
+}
+
+function readRawBody(req, maxBytes = 16384) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', chunk => {
+      total += chunk.length;
+      if (total > maxBytes) { req.destroy(); return reject(Object.assign(Error('Request too large'), { statusCode: 413 })); }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function buildFallbackNetlifyRoute(fnModulePath, extraAllowedOrigins = []) {
+  const mod = optionalRequire(fnModulePath);
+  if (!mod) return (req, res) => { res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ success: false, error: 'Endpoint unavailable in this environment.' })); };
+  return async (req, res) => {
+    try {
+      const body = req.method === 'POST' ? await readRawBody(req, 16384) : '';
+      const env = loadPrivateEnquiryEnv(enquiryConfigPath);
+      const handler = typeof mod.createHandler === 'function'
+        ? mod.createHandler({ env, additionalAllowedOrigins: extraAllowedOrigins })
+        : mod.handler;
+      const result = await handler({ httpMethod: req.method, headers: req.headers, body });
+      res.writeHead(result.statusCode || 200, result.headers || { 'Content-Type': 'application/json' });
+      res.end(result.body || '');
+    } catch (err) {
+      res.writeHead(err?.statusCode || 500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ success: false, error: err?.statusCode ? err.message : 'Request failed.' }));
+    }
+  };
+}
+
+const enquiryMod = optionalRequire('./enquiry-preview-handler.cjs');
+const enquiryRoute = enquiryMod
+  ? enquiryMod.createPreviewHandler({ websiteRoot: root, configPath: enquiryConfigPath })
+  : buildFallbackNetlifyRoute(path.join(root, 'netlify/functions/collect-enquiry.js'), ['http://127.0.0.1:4174', 'http://localhost:4174']);
+const loginMod = optionalRequire('./login-preview-handler.cjs');
+const loginRoute = loginMod
+  ? loginMod({ websiteRoot: root, configPath: enquiryConfigPath })
+  : buildFallbackNetlifyRoute(path.join(root, 'netlify/functions/login-report.js'), ['http://127.0.0.1:4174', 'http://localhost:4174']);
+const whatsappRoute = buildFallbackNetlifyRoute(path.join(root, 'netlify/functions/notify-whatsapp.js'));
+
+const retiredHandler = async () => ({
+  statusCode: 410,
+  headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  body: JSON.stringify({ success: false, error: 'This legacy market-data endpoint has been retired. Use the Strategy Lab live/archive endpoints.' }),
+});
+const nseHistory = optionalRequire(root + '/netlify/functions/nse-history.js')?.handler || (async () => ({
+  statusCode: 503,
+  headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  body: JSON.stringify({ success: false, error: 'Direct NSE ZIP download helper is not installed in this checkout; use the local archive or CSV/Excel import.' }),
+}));
+const finstack = optionalRequire(root + '/netlify/functions/finstack-data.js')?.handler || retiredHandler;
+const stockMarket = optionalRequire(root + '/netlify/functions/indian-stock-market.js')?.handler || retiredHandler;
+const quote = optionalRequire(root + '/netlify/functions/marketstack-quotes.js')?.handler || retiredHandler;
+const indianReference = optionalRequire(root + '/netlify/functions/bharatstock-reference.js')?.handler || retiredHandler;
 const mime = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.mp4': 'video/mp4', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.csv': 'text/csv; charset=utf-8' };
 
 function isAllowedOrigin(origin) {
@@ -42,12 +124,23 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/.netlify/functions/collect-enquiry') return enquiryRoute(req, res);
   if (url.pathname === '/.netlify/functions/login-report') return loginRoute(req, res);
+  if (url.pathname === '/.netlify/functions/notify-whatsapp') return whatsappRoute(req, res);
   if (url.pathname.startsWith('/api/aliceblue/')) return require('./aliceblue-preview-proxy.cjs')(req, res, url);
   if (url.pathname.startsWith('/api/heatmap/')) return require('./heatmap-preview-proxy.cjs').httpProxy(req, res, url);
   if (url.pathname === '/api/algo-strategy') return require('./algo-strategy-handler.cjs')(req, res);
-  if (url.pathname === '/api/bhav-analysis') return require('./bhav-analysis-handler.cjs')(req, res);
+  if (url.pathname === '/api/bhav-analysis') {
+    const bhav = optionalRequire('./bhav-analysis-handler.cjs');
+    if (bhav) return bhav(req, res);
+    res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ success: false, error: 'Bhav analysis helper is not installed in this checkout.' }));
+  }
   if (url.pathname === '/api/candle-library') return require('./candle-library-handler.cjs')(req, res, url);
-  if (url.pathname === '/api/nse-reference') return require('./nse-official-mcp.cjs').handler(req, res, url);
+  if (url.pathname === '/api/nse-reference') {
+    const mcp = optionalRequire('./nse-official-mcp.cjs');
+    if (mcp?.handler) return mcp.handler(req, res, url);
+    res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ success: false, error: 'Official NSE MCP reference helper is not installed in this checkout.' }));
+  }
   if (url.pathname === '/api/nse-library') return require('./nse-library-handler.cjs')(req, res, url);
   if (url.pathname === '/.netlify/functions/nse-history') { const result = await nseHistory({ httpMethod: req.method, queryStringParameters: Object.fromEntries(url.searchParams) }); res.writeHead(result.statusCode, result.headers); return res.end(result.body); }
   if (url.pathname === '/.netlify/functions/finstack-data') { const result = await finstack({ httpMethod: req.method, queryStringParameters: Object.fromEntries(url.searchParams) }); res.writeHead(result.statusCode, result.headers); return res.end(result.body); }
@@ -59,7 +152,7 @@ const server = http.createServer(async (req, res) => {
   const allowed = /^\/(index\.html|reviews\.html|strategy-builder\.html|robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|(?:css|js|assets|BANNERS)\/[^\\]*)$/i.test(pathname) && !pathname.split('/').some(part => part.startsWith('.'));
   const target = path.resolve(root, '.' + pathname);
   if (!allowed || !target.toLowerCase().startsWith(path.resolve(root).toLowerCase() + path.sep)) { res.writeHead(404); return res.end('Not found'); }
-  try { const stat = fs.statSync(target); if (!stat.isFile()) throw Error(); res.writeHead(200, { 'Content-Type': mime[path.extname(target).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }); fs.createReadStream(target).pipe(res); } catch { res.writeHead(404); res.end('Not found'); }
+  try { const stat = fs.statSync(target); if (!stat.isFile()) throw Error(); res.writeHead(200, { 'Content-Type': mime[path.extname(target).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()' }); fs.createReadStream(target).pipe(res); } catch { res.writeHead(404); res.end('Not found'); }
   } catch (err) {
     if (!res.headersSent) { res.writeHead(500, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify({ detail: 'Internal preview error' })); }
     else { try { res.end(); } catch {} }

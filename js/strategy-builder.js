@@ -7,7 +7,7 @@
  const money=n=>n===null?'Not calculated':!Number.isFinite(n)?'Unlimited':new Intl.NumberFormat('en-IN',{style:'currency',currency:state.currency,maximumFractionDigits:0}).format(Math.abs(n)<.01?0:n);
  function status(text){$('status').hidden=!text;$('status').textContent=text;}
  function safeStorage(){try{return JSON.parse(localStorage.getItem(storageKey)||'[]').filter(x=>{try{R.load(x);return true;}catch{return false;}}).slice(0,50);}catch{return [];}}
- function setMode(label){$('mode-label').textContent=label+' · Valuation as of '+valuationDate;}
+ function setMode(label){$('mode-label').innerHTML=esc(label)+' · <span style="white-space:nowrap">Valuation as of '+esc(valuationDate)+'</span>';}
  function refreshSaved(){const select=$('saved');select.replaceChildren(new Option('Select a saved strategy',''));safeStorage().forEach((s,i)=>select.add(new Option(s.name,String(i))));}
  function theme(mode){document.documentElement.dataset.theme=mode;$('theme').textContent=mode==='dark'?'Switch to light mode':'Switch to dark mode';try{localStorage.setItem('iwsm_theme',mode);}catch{}}
  try{theme(localStorage.getItem('iwsm_theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));}catch{theme('light');}

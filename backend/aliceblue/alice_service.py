@@ -893,10 +893,11 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
             except (ValueError, OSError, sqlite3.Error):
                 nse_exps = []
 
-        minute_exps = _sort_broker_expiries([*snap_min_exps, *parquet_exps, *nifty_min_exps], start)
-        has_minute_hist = bool(minute_exps or snap_exps)
-        combined_local = _sort_broker_expiries([*snap_exps, *parquet_exps, *nifty_min_exps, *local, *nse_exps], start)
         today_ist = market_status_ist()['dateIST']
+        effective_min_iso = start if (start and re.fullmatch(r'\d{4}-\d{2}-\d{2}', start)) else today_ist
+        minute_exps = _sort_broker_expiries([*snap_min_exps, *parquet_exps, *nifty_min_exps], effective_min_iso)
+        has_minute_hist = bool(minute_exps or snap_exps)
+        combined_local = _sort_broker_expiries([*snap_exps, *parquet_exps, *nifty_min_exps, *local, *nse_exps], effective_min_iso)
         pub_exps = []
         if not start or start >= today_ist or not combined_local:
             try:
@@ -941,15 +942,15 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                 nse_live_exps = await app.state.nse_live.fetch_expiries(underlying)
                 if nse_live_exps:
                     merged_nse = (
-                        _sort_broker_expiries([*nse_live_exps, *combined_local], start)
+                        _sort_broker_expiries([*nse_live_exps, *combined_local], effective_min_iso)
                         if (start and start < today_ist and combined_local)
-                        else _sort_broker_expiries(nse_live_exps, start)
+                        else _sort_broker_expiries(nse_live_exps, effective_min_iso)
                     )
                     return {
                         'expiries': merged_nse,
-                        'minuteExpiries': _sort_broker_expiries([*nse_live_exps, *minute_exps], start),
+                        'minuteExpiries': _sort_broker_expiries([*nse_live_exps, *minute_exps], effective_min_iso),
                         'parquetMinuteAvailable': True,
-                        'expiryDetails': classify_expiries(merged_nse, start),
+                        'expiryDetails': classify_expiries(merged_nse, start or today_ist),
                         'marketStatus': market_status_ist(),
                         'source': 'NSE Live Option Chain',
                     }
@@ -960,33 +961,35 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
             result = await market(req, 'expiries', exch, underlying)
             live_list = result.get('expiries', [])
             if start and start < today_ist and combined_local:
-                merged = _sort_broker_expiries([*live_list, *combined_local], start)
+                merged = _sort_broker_expiries([*live_list, *combined_local], effective_min_iso)
                 return {
                     **result,
                     'expiries': merged,
-                    'minuteExpiries': _sort_broker_expiries([*live_list, *minute_exps], start),
+                    'minuteExpiries': _sort_broker_expiries([*live_list, *minute_exps], effective_min_iso),
                     'parquetMinuteAvailable': True,
                     'expiryDetails': classify_expiries(merged, start),
                 }
-            sorted_live = _sort_broker_expiries(live_list, start) if start else live_list
-            if start:
-                result = {
-                    **result,
-                    'expiries': sorted_live,
-                    'minuteExpiries': _sort_broker_expiries([*sorted_live, *minute_exps], start),
-                    'parquetMinuteAvailable': True,
-                    'expiryDetails': classify_expiries(sorted_live, start),
-                }
+            sorted_live = _sort_broker_expiries(live_list, effective_min_iso)
+            result = {
+                **result,
+                'expiries': sorted_live or live_list,
+                'minuteExpiries': _sort_broker_expiries([*(sorted_live or live_list), *minute_exps], effective_min_iso),
+                'parquetMinuteAvailable': True,
+                'expiryDetails': classify_expiries(sorted_live or live_list, start or today_ist),
+            }
             return result
         except HTTPException as e:
             if e.status_code in (401, 403, 429, 502, 503, 504):
-                fallback_list = _sort_broker_expiries([*pub_exps, *combined_local], start)
+                if start and start < today_ist:
+                    fallback_list = _sort_broker_expiries([*pub_exps, *combined_local], effective_min_iso)
+                else:
+                    fallback_list = _sort_broker_expiries(pub_exps, effective_min_iso) if pub_exps else _sort_broker_expiries(combined_local, effective_min_iso)
                 if fallback_list:
                     return {
                         'expiries': fallback_list,
-                        'minuteExpiries': _sort_broker_expiries([*pub_exps, *minute_exps], start),
+                        'minuteExpiries': _sort_broker_expiries([*pub_exps, *minute_exps], effective_min_iso),
                         'parquetMinuteAvailable': bool(pub_exps or has_minute_hist),
-                        'expiryDetails': classify_expiries(fallback_list, start),
+                        'expiryDetails': classify_expiries(fallback_list, start or today_ist),
                         'backup': not bool(pub_exps),
                         'publicMaster': bool(pub_exps),
                         'marketStatus': market_status_ist(),

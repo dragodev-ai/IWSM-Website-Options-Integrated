@@ -6,7 +6,7 @@ import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 import httpx
-from snapshot_store import normalize_expiry_iso, iso_to_broker_expiry, solve_iv_and_greeks
+from snapshot_store import normalize_expiry_iso, iso_to_broker_expiry, solve_iv_and_greeks, _bsm_price_and_greeks, RISK_FREE_RATE
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NSE_BASE = "https://www.nseindia.in"
@@ -29,7 +29,7 @@ async def _guard_nse_redirect(response: httpx.Response) -> None:
                 raise httpx.TooManyRedirects("Blocked redirect to untrusted host", request=response.request)
 
 
-NSE_INDEX_SYMBOLS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50"}
+NSE_INDEX_SYMBOLS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "NIFTYFPI"}
 NSE_INDEX_CHART_NAMES = {
     "NIFTY": "NIFTY 50",
     "BANKNIFTY": "NIFTY BANK",
@@ -44,6 +44,7 @@ DEFAULT_LOT_SIZES = {
     "FINNIFTY": 60,
     "MIDCPNIFTY": 120,
     "NIFTYNXT50": 25,
+    "NIFTYFPI": 1100,
     "SENSEX": 20,
     "BANKEX": 30,
     "RELIANCE": 500,
@@ -101,19 +102,21 @@ def _bucket_nse_ist_minutes(pts: list, start_date: str = "", end_date: str = "",
 
 
 class NseLiveOptionChain:
-    def __init__(self, transport=None, ttl_seconds: float = 5.0):
+    def __init__(self, transport=None, ttl_seconds: float = 10.0):
         self.ttl_seconds = ttl_seconds
         self._warmed_at = 0.0
+        self._blocked_until = 0.0
         self._lock = asyncio.Lock()
         self._cache: dict[tuple[str, str], tuple[float, dict]] = {}
         self._intraday_cache: dict[tuple, tuple[float, dict]] = {}
         self._exp_cache: dict[str, tuple[float, list[str]]] = {}
+        self._spot_cache: dict[tuple[str, str, str], tuple[float, dict[str, float]]] = {}
         self.http = httpx.AsyncClient(
             timeout=httpx.Timeout(14.0),
             follow_redirects=True,
             transport=transport,
             event_hooks={"response": [_guard_nse_redirect]},
-            limits=httpx.Limits(max_connections=24, max_keepalive_connections=16),
+            limits=httpx.Limits(max_connections=12, max_keepalive_connections=8),
             headers={
                 "User-Agent": (
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -136,18 +139,23 @@ class NseLiveOptionChain:
             now = time.monotonic()
             if not force and self._warmed_at and (now - self._warmed_at) < 240.0:
                 return
-            await self.http.get(
+            r = await self.http.get(
                 f"{NSE_BASE}/option-chain",
                 headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
             )
-            self._warmed_at = time.monotonic()
+            if r.status_code == 200:
+                self._warmed_at = time.monotonic()
 
     async def _get_json(self, url: str) -> dict:
+        if self._blocked_until and time.monotonic() < self._blocked_until:
+            raise RuntimeError("NSE live feed rate-limit cooldown active")
         await self._ensure_cookies(force=False)
         resp = await self.http.get(url)
         if resp.status_code in (401, 403):
             await self._ensure_cookies(force=True)
             resp = await self.http.get(url)
+        if resp.status_code in (403, 429):
+            self._blocked_until = time.monotonic() + 30.0
         resp.raise_for_status()
         data = resp.json()
         return data if isinstance(data, dict) else {}
@@ -156,7 +164,7 @@ class NseLiveOptionChain:
         sym = symbol.strip().upper()
         now = time.monotonic()
         hit = self._exp_cache.get(sym)
-        if hit and (now - hit[0]) < 60.0:
+        if hit and (now - hit[0]) < 300.0:
             return list(hit[1])
         qsym = urllib.parse.quote(sym, safe="")
         data = await self._get_json(f"{NSE_BASE}/api/option-chain-contract-info?symbol={qsym}")
@@ -224,12 +232,25 @@ class NseLiveOptionChain:
                 chg_oi_lots = leg.get("changeinOpenInterest")
                 vol = leg.get("totalTradedVolume")
                 nse_iv = leg.get("impliedVolatility")
+                nse_iv_f = round(float(nse_iv), 2) if isinstance(nse_iv, (int, float)) and nse_iv > 0 else None
                 solved = (
                     solve_iv_and_greeks(float(ltp), spot_f, float(strike), T, side, is_futures_basis=False)
                     if spot_f and spot_f > 0 and ltp > 0 and T > 1e-6
                     else None
                 )
-                iv_val, delta, gamma, theta, vega, rho = solved if solved is not None else (None, None, None, None, None, None)
+                if solved is not None:
+                    iv_val, delta, gamma, theta, vega, rho = solved
+                    g_source = "calculated_bsm"
+                elif nse_iv_f is not None and spot_f and spot_f > 0 and T > 1e-6:
+                    _, d_g, g_g, t_g, v_g, r_g = _bsm_price_and_greeks(
+                        spot_f, float(strike), T, nse_iv_f / 100.0, side, RISK_FREE_RATE, is_futures_basis=False
+                    )
+                    iv_val = nse_iv_f
+                    delta, gamma, theta, vega, rho = round(d_g, 4), round(g_g, 6), round(t_g, 4), round(v_g, 4), round(r_g, 4)
+                    g_source = "calculated_bsm_from_nse_iv"
+                else:
+                    iv_val, delta, gamma, theta, vega, rho = (nse_iv_f, None, None, None, None, None)
+                    g_source = None
                 contracts.append({
                     "timestamp": stamp,
                     "symbol": sym,
@@ -246,13 +267,14 @@ class NseLiveOptionChain:
                     "volume": int(vol * unit_lot) if isinstance(vol, (int, float)) and vol > 0 else None,
                     "oi": int(oi_lots * unit_lot) if isinstance(oi_lots, (int, float)) and oi_lots >= 0 else None,
                     "oiChange": int(chg_oi_lots * unit_lot) if isinstance(chg_oi_lots, (int, float)) else None,
-                    "iv": round(float(nse_iv), 2) if isinstance(nse_iv, (int, float)) and nse_iv > 0 else iv_val,
+                    "iv": iv_val,
+                    "exchangeIv": nse_iv_f,
                     "delta": delta,
                     "gamma": gamma,
                     "theta": theta,
                     "vega": vega,
                     "rho": rho,
-                    "greeksSource": "exchange_nse" if isinstance(nse_iv, (int, float)) and nse_iv > 0 else ("calculated_bsm" if iv_val is not None else None),
+                    "greeksSource": g_source,
                     "lotSize": unit_lot,
                     "spot": spot_f,
                 })
@@ -283,6 +305,45 @@ class NseLiveOptionChain:
         self._cache[ckey] = (now_m, result)
         return result
 
+    async def fetch_spot_intraday(self, symbol: str, start_date: str = "", end_date: str = "") -> dict[str, float]:
+        """Fetch live 1-minute intraday underlying spot prices from NSE official chart APIs."""
+        sym = symbol.strip().upper()
+        ckey = (sym, start_date, end_date)
+        now_m = time.monotonic()
+        hit = self._spot_cache.get(ckey)
+        if hit and (now_m - hit[0]) < 45.0:
+            return dict(hit[1])
+        mapped: dict[str, float] = {}
+        try:
+            if sym in NSE_INDEX_CHART_NAMES:
+                q = urllib.parse.urlencode(
+                    {"functionName": "getIndexChart", "index": NSE_INDEX_CHART_NAMES[sym], "flag": "1D"}
+                )
+                d = await self._get_json(f"{NSE_BASE}/api/NextApi/apiClient/indexTrackerApi?{q}")
+                pts = (d.get("data") or {}).get("grapthData") if isinstance(d.get("data"), dict) else []
+                mapped = _bucket_nse_ist_minutes(pts or [], start_date, end_date, skip_preopen=True)
+            else:
+                for suffix in ("EQN", "BE"):
+                    q = urllib.parse.urlencode(
+                        {"functionName": "getSymbolgraphData", "identifier": f"{sym}{suffix}", "flag": "1D"}
+                    )
+                    d = await self._get_json(f"{NSE_BASE}/api/NextApi/apiClient/marketWatchApi?{q}")
+                    pts = d.get("grapthData") or (d.get("data") or {}).get("grapthData") or []
+                    mapped = _bucket_nse_ist_minutes(pts, start_date, end_date, skip_preopen=True)
+                    if mapped:
+                        break
+                    ch_eq = await self._get_json(f"{NSE_BASE}/api/chart-databyindex?index={urllib.parse.quote(sym + suffix, safe='')}")
+                    mapped = _bucket_nse_ist_minutes(ch_eq.get("grapthData") or [], start_date, end_date, skip_preopen=True)
+                    if mapped:
+                        break
+        except Exception:
+            mapped = {}
+        if mapped:
+            if len(self._spot_cache) >= 64:
+                self._spot_cache.pop(next(iter(self._spot_cache)))
+            self._spot_cache[ckey] = (now_m, mapped)
+        return dict(mapped)
+
     async def intraday_minute_dataset(
         self,
         symbol: str,
@@ -299,13 +360,23 @@ class NseLiveOptionChain:
         iso_exp = normalize_expiry_iso(expiry)
         nse_exp = _iso_to_nse_expiry(iso_exp)
         unit_lot = int(lot_size) if (lot_size and int(lot_size) > 0) else int(DEFAULT_LOT_SIZES.get(sym, 1))
-        fut_iso = normalize_expiry_iso(futures_expiry_iso) if futures_expiry_iso else iso_exp
+        if futures_expiry_iso:
+            fut_iso = normalize_expiry_iso(futures_expiry_iso)
+        else:
+            fut_iso = iso_exp
+            try:
+                all_exps = sorted(await self.expiries(sym))
+                same_month = [e for e in all_exps if e >= iso_exp and e[:7] == iso_exp[:7]]
+                if same_month:
+                    fut_iso = same_month[-1]
+            except Exception:
+                pass
         fut_lot = int(futures_lot_size) if (futures_lot_size and int(futures_lot_size) > 0) else unit_lot
 
         ckey = (sym, iso_exp, start, end, unit_lot, fut_iso, strike_window)
         now_m = time.monotonic()
         hit = self._intraday_cache.get(ckey)
-        if hit and (now_m - hit[0]) < 30.0:
+        if hit and (now_m - hit[0]) < 60.0:
             return hit[1]
 
         opt_type = "Indices" if sym in NSE_INDEX_SYMBOLS else "Equity"
@@ -352,7 +423,7 @@ class NseLiveOptionChain:
         if not leg_specs:
             raise LookupError(f"No option contract identifiers available for {sym} {iso_exp}")
 
-        sem = asyncio.Semaphore(24)
+        sem = asyncio.Semaphore(6)
 
         async def _fetch_contract_chart(ident: str) -> dict[str, float]:
             async with sem:
@@ -365,30 +436,7 @@ class NseLiveOptionChain:
 
         async def _fetch_spot_chart() -> dict[str, float]:
             async with sem:
-                try:
-                    if sym in NSE_INDEX_CHART_NAMES:
-                        q = urllib.parse.urlencode(
-                            {"functionName": "getIndexChart", "index": NSE_INDEX_CHART_NAMES[sym], "flag": "1D"}
-                        )
-                        d = await self._get_json(f"{NSE_BASE}/api/NextApi/apiClient/indexTrackerApi?{q}")
-                        pts = (d.get("data") or {}).get("grapthData") if isinstance(d.get("data"), dict) else []
-                        return _bucket_nse_ist_minutes(pts or [], start, end, skip_preopen=True)
-                    for suffix in ("EQN", "BE"):
-                        q = urllib.parse.urlencode(
-                            {"functionName": "getSymbolgraphData", "identifier": f"{sym}{suffix}", "flag": "1D"}
-                        )
-                        d = await self._get_json(f"{NSE_BASE}/api/NextApi/apiClient/marketWatchApi?{q}")
-                        pts = d.get("grapthData") or (d.get("data") or {}).get("grapthData") or []
-                        mapped = _bucket_nse_ist_minutes(pts, start, end, skip_preopen=True)
-                        if mapped:
-                            return mapped
-                        ch_eq = await self._get_json(f"{NSE_BASE}/api/chart-databyindex?index={urllib.parse.quote(sym + suffix, safe='')}")
-                        mapped_eq = _bucket_nse_ist_minutes(ch_eq.get("grapthData") or [], start, end, skip_preopen=True)
-                        if mapped_eq:
-                            return mapped_eq
-                except Exception:
-                    pass
-                return {}
+                return await self.fetch_spot_intraday(sym, start, end)
 
         async def _fetch_vix_chart() -> dict[str, float]:
             async with sem:
@@ -554,10 +602,14 @@ class NseLiveOptionChain:
                 "capturedAt": datetime.now(IST).isoformat(),
                 "resolution": "1 minute",
                 "quoteTiming": "Completed minute close; bar labelled by its minute in IST",
+                "oiTiming": "Current session snapshot OI from NSE (per-minute historical OI is not published by NSE chart feeds)",
                 "modelled": False,
                 "synthetic": False,
                 "frameCount": len(all_stamps),
                 "historyScope": f"Active {iso_exp} contracts (±{strike_window} strikes around ATM) · 1-minute IST timeline",
+                "warnings": [
+                    "Option price bars are causal 1-minute closes; Open Interest reflects the current session snapshot OI."
+                ],
             },
         }
         if len(self._intraday_cache) >= 48:

@@ -11,13 +11,16 @@
   const d1=(Math.log(S/K)+(r-q+vol*vol/2)*T)/(vol*Math.sqrt(T)),d2=d1-vol*Math.sqrt(T);
   return Math.max(0,call?S*Math.exp(-q*T)*cdf(d1)-K*Math.exp(-r*T)*cdf(d2):K*Math.exp(-r*T)*cdf(-d2)-S*Math.exp(-q*T)*cdf(-d1));
  }
- function greeks(type,S,K,days,vol,r=.06,q=0){
+ function greeks(type,S,K,days,vol,r=.06,q=0,futuresBasis=false){
   if(type==='FUT')return {delta:1,gamma:0,theta:0,vega:0,rho:0};
   const T=days/365;
   if(T<=0||S<=0||vol<=0){const delta=type==='CE'?(S>K?1:S===K?.5:0):(S<K?-1:S===K?-.5:0);return {delta,gamma:0,theta:0,vega:0,rho:0};}
   const sq=Math.sqrt(T),d1=(Math.log(S/K)+(r-q+vol*vol/2)*T)/(vol*sq),d2=d1-vol*sq,discount=Math.exp(-r*T),div=Math.exp(-q*T),call=type==='CE';
+  const isBlack76=Boolean(futuresBasis)||(r!==0&&Math.abs(q-r)<1e-12);
+  const optPrice=Math.max(0,call?S*div*cdf(d1)-K*discount*cdf(d2):K*discount*cdf(-d2)-S*div*cdf(-d1));
   const theta=-S*div*pdf(d1)*vol/(2*sq)+(call?-r*K*discount*cdf(d2)+q*S*div*cdf(d1):r*K*discount*cdf(-d2)-q*S*div*cdf(-d1));
-  return {delta:div*(call?cdf(d1):cdf(d1)-1),gamma:div*pdf(d1)/(S*vol*sq),theta:theta/365,vega:S*div*pdf(d1)*sq/100,rho:(call?K*T*discount*cdf(d2):-K*T*discount*cdf(-d2))/100};
+  const rho=isBlack76?(-T*optPrice/100):((call?K*T*discount*cdf(d2):-K*T*discount*cdf(-d2))/100);
+  return {delta:div*(call?cdf(d1):cdf(d1)-1),gamma:div*pdf(d1)/(S*vol*sq),theta:theta/365,vega:S*div*pdf(d1)*sq/100,rho};
  }
  const active=state=>state.legs.filter(x=>x.enabled!==false);
  function pnl(state,S=state.spot,elapsed=0,shift=0){return active(state).reduce((sum,l)=>sum+l.side*l.lots*state.lotSize*(price(l.type,S,l.strike,Math.max(0,l.days-elapsed),Math.max(.001,((l.iv??state.iv)+shift)/100),state.rate/100,state.dividend/100)-l.premium),0);}

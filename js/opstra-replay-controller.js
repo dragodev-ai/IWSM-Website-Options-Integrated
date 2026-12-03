@@ -233,12 +233,13 @@
           cMap.set([c.symbol, ts, c.expiry, c.type, c.type === 'FUT' ? 0 : c.strike].join('|'), c);
         }
         const inDates = new Set(incomingRaw.contracts.map(c => String(c.timestamp || c.date || '').slice(0, 10)));
+        const eventTimes = new Set(prevS.events.map(ev => ev.at));
         for (const c of prevD.contracts) {
           if (c.symbol !== prevS.symbol) continue;
           const hk = [c.expiry, c.type, c.type === 'FUT' ? 0 : c.strike].join('|');
           if (!heldKeys.has(hk)) continue;
           const ts = c.timestamp || c.date;
-          if (!inDates.has(String(ts).slice(0, 10))) continue;
+          if (!inDates.has(String(ts).slice(0, 10)) && !eventTimes.has(ts)) continue;
           const fullKey = [c.symbol, ts, c.expiry, c.type, c.type === 'FUT' ? 0 : c.strike].join('|');
           if (!cMap.has(fullKey)) {
             const { stamp, ...cleanRow } = c;
@@ -251,7 +252,7 @@
         }
         for (const u of prevD.underlying || []) {
           const ts = u.timestamp || u.date;
-          if (inDates.has(String(ts).slice(0, 10)) && !uMap.has(ts)) {
+          if ((inDates.has(String(ts).slice(0, 10)) || eventTimes.has(ts)) && !uMap.has(ts)) {
             uMap.set(ts, u);
           }
         }
@@ -323,7 +324,7 @@
         return false;
       }
 
-      function adopt(raw, b = null, session = null, preservePositions = false) {
+      function adopt(raw, b = null, session = null, preservePositions = false, advanceToLatest = false) {
         const preparedInput = preservePositions && d && s ? mergeRawPreservingEvents(d, s, raw) : raw;
         const next = M.prepareDataset(preparedInput);
         let state = null;
@@ -364,7 +365,10 @@
         }
         if (!session && d.kind !== 'daily') {
           const allFrames = P.frames(d, s);
-          if (preservePositions && prevCursor && allFrames.includes(prevCursor)) {
+          if (preservePositions && advanceToLatest && allFrames.length) {
+            const latest = allFrames.at(-1);
+            if (latest && s.cursor !== latest) s = P.advance(d, s, latest);
+          } else if (preservePositions && prevCursor && allFrames.includes(prevCursor)) {
             if (s.cursor !== prevCursor) s = P.advance(d, s, prevCursor);
           } else {
             const countsByDay = {};
@@ -1004,7 +1008,7 @@
         const iv = d.metadata.modelled ? d.metadata.iv / 100 : Q.impliedVolatility(q.type, refPrice, q.strike, days, q.close, rate, div);
         return {
           iv,
-          g: iv === null ? null : E.greeks(q.type, refPrice, q.strike, days, iv, rate, div),
+          g: iv === null ? null : E.greeks(q.type, refPrice, q.strike, days, iv, rate, div, Boolean(useFuturesCarry)),
           source: d.metadata.modelled ? 'model' : 'calculated',
         };
       }
@@ -1389,7 +1393,7 @@
 
       async function setTimeframe(tf, pendingStepDir = 0) {
         const nextTf = Number(tf);
-        if (![1, 5, 13, 15, 16, 30, 60, 120, 1440].includes(nextTf)) return;
+        if (![1, 3, 5, 10, 13, 15, 16, 30, 60, 120, 1440].includes(nextTf)) return;
         const wasPlaying = Boolean(timer);
         pause();
         activeTimeframe = nextTf;
@@ -1858,7 +1862,7 @@
         el('playback-explanation').textContent = playback.notice;
         el('resolution-note').textContent = d.kind === 'daily' ? 'Daily archive loaded (1D steps).' : 'Intraday replay active (' + frames.length + ' timestamps · ' + effTf + 'm chart).';
 
-        const tfChoices = [1, 5, 13, 15, 16, 30, 60, 120, 1440];
+        const tfChoices = [1, 3, 5, 10, 13, 15, 16, 30, 60, 120, 1440];
         el('timeframe').innerHTML = tfChoices
           .map(n => '<option value="' + n + '" ' + (n === effTf ? 'selected' : '') + '>' + (n === 1440 ? '1 Day' : n + ' Min') + '</option>')
           .join('');
@@ -2322,7 +2326,7 @@
           const chosenExp = expRes.expiries.includes(desiredCode) ? desiredCode : expRes.expiries[0];
           if (!chosenExp) throw Error('No active option expiries returned for ' + s.symbol);
           const snap = await brokerApi('snapshot?' + new URLSearchParams({ underlying: s.symbol, expiry: chosenExp, exch }));
-          adopt(snap.dataset);
+          adopt(snap.dataset, null, null, true, true);
           await refreshBrokerAuthStatus();
           await refreshMarketAndCoverage(s.symbol);
           if (!silent) {

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from collections import OrderedDict
 from datetime import date, datetime, timedelta
@@ -32,7 +33,8 @@ try:
 except ImportError:  # pragma: no cover - graceful fallback when polars is absent
     pl = None  # type: ignore[assignment]
 
-DEFAULT_PARQUET_ROOT = Path(__file__).resolve().parents[2] / "market-data/processed/options_1min"
+_MARKET_DATA_DIR = Path(os.environ["IWSM_MARKET_DATA_DIR"]) if os.environ.get("IWSM_MARKET_DATA_DIR") else (Path(__file__).resolve().parents[2] / "market-data")
+DEFAULT_PARQUET_ROOT = _MARKET_DATA_DIR / "processed/options_1min"
 
 SUPPORTED_UNDERLYINGS: dict[tuple[str, str], str] = {
     ("nse_fo", "NIFTY"): "NIFTY",

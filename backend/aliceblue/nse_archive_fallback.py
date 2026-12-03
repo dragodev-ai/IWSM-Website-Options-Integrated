@@ -4,12 +4,13 @@ Reads genuine official NSE daily derivative archives stored in
 `market-data/nse-derivatives/archive.sqlite3` (+ raw zip files) without ever
 fabricating intraday bars or missing fields.
 """
-import csv, io, json, math, re, sqlite3, sys, zipfile
+import csv, io, json, math, os, re, sqlite3, sys, zipfile
 from collections import OrderedDict
 from datetime import date, datetime
 from pathlib import Path
 
-DEFAULT_ARCHIVE_ROOT = Path(__file__).resolve().parents[2] / 'market-data/nse-derivatives'
+_MARKET_DATA_DIR = Path(os.environ['IWSM_MARKET_DATA_DIR']) if os.environ.get('IWSM_MARKET_DATA_DIR') else (Path(__file__).resolve().parents[2] / 'market-data')
+DEFAULT_ARCHIVE_ROOT = _MARKET_DATA_DIR / 'nse-derivatives'
 TOOLS_DIR = Path(__file__).resolve().parents[2] / 'tools'
 
 _ENTRY_CACHE = {'mtime': 0.0, 'entries': []}
@@ -111,33 +112,57 @@ class LocalNseArchive:
             csv_name = next((n for n in zf.namelist() if n.lower().endswith('.csv')), None)
             if not csv_name:
                 raise ValueError('Missing CSV inside archive zip')
-            reader = csv.DictReader(io.TextIOWrapper(zf.open(csv_name), encoding='utf-8-sig'))
-            for row in reader:
-                modern = 'TradDt' in row
-                row_sym = row.get('TckrSymb') if modern else row.get('SYMBOL')
+            text_stream = io.TextIOWrapper(zf.open(csv_name), encoding='utf-8-sig')
+            header_line = text_stream.readline()
+            if not header_line:
+                return ([], None, 0)
+            headers = next(csv.reader([header_line]))
+            col = {h.strip(): idx for idx, h in enumerate(headers)}
+            modern = 'TradDt' in col
+            idx_sym = col.get('TckrSymb') if modern else col.get('SYMBOL')
+            idx_inst = col.get('FinInstrmTp') if modern else col.get('INSTRUMENT')
+            idx_typ = col.get('OptnTp') if modern else col.get('OPTION_TYP')
+            idx_act_exp = col.get('FininstrmActlXpryDt') if modern else None
+            idx_exp = col.get('XpryDt') if modern else col.get('EXPIRY_DT')
+            idx_cls = col.get('ClsPric') if modern else col.get('CLOSE')
+            idx_strk = col.get('StrkPric') if modern else col.get('STRIKE_PR')
+            idx_lot = col.get('NewBrdLotQty') if modern else None
+            idx_oi = col.get('OpnIntrst') if modern else col.get('OPEN_INT')
+            idx_vol = col.get('TtlTradgVol') if modern else col.get('CONTRACTS')
+            idx_val_lakh = None if modern else col.get('VAL_INLAKH')
+            idx_und = col.get('UndrlygPric') if modern else None
+            if idx_sym is None or idx_inst is None or idx_cls is None:
+                return ([], None, 0)
+
+            def _cell(cells, idx):
+                return cells[idx] if (idx is not None and idx < len(cells)) else ''
+
+            matched_lines = [ln for ln in text_stream if symbol in ln]
+            for cells in csv.reader(matched_lines):
+                row_sym = _cell(cells, idx_sym)
                 if row_sym != symbol:
                     continue
-                inst = row.get('FinInstrmTp') if modern else row.get('INSTRUMENT')
+                inst = _cell(cells, idx_inst)
                 if inst not in ('IDO', 'STO', 'IDF', 'STF', 'OPTIDX', 'OPTSTK', 'FUTIDX', 'FUTSTK'):
                     continue
-                typ = (row.get('OptnTp') if modern else row.get('OPTION_TYP')) or ''
+                typ = _cell(cells, idx_typ) or ''
                 if inst in ('IDF', 'STF', 'FUTIDX', 'FUTSTK'):
                     typ = 'FUT'
-                exp = (row.get('FininstrmActlXpryDt') or row.get('XpryDt')) if modern else _parsed_legacy_date(row.get('EXPIRY_DT', ''))
-                close = _numeric(row.get('ClsPric') if modern else row.get('CLOSE'))
-                strike = 0.0 if typ == 'FUT' else _numeric(row.get('StrkPric') if modern else row.get('STRIKE_PR'))
+                exp = (_cell(cells, idx_act_exp) or _cell(cells, idx_exp)) if modern else _parsed_legacy_date(_cell(cells, idx_exp))
+                close = _numeric(_cell(cells, idx_cls))
+                strike = 0.0 if typ == 'FUT' else _numeric(_cell(cells, idx_strk))
                 if typ not in ('CE', 'PE', 'FUT') or not exp or exp < entry['date'] or close is None or close < 0 or strike is None:
                     continue
-                lot = _numeric(row.get('NewBrdLotQty')) if modern else None
+                lot = _numeric(_cell(cells, idx_lot)) if modern else None
                 if lot is None:
                     missing_lots += 1
-                oi = _numeric(row.get('OpnIntrst') if modern else row.get('OPEN_INT'))
-                vol = _numeric(row.get('TtlTradgVol') if modern else row.get('CONTRACTS'))
+                oi = _numeric(_cell(cells, idx_oi))
+                vol = _numeric(_cell(cells, idx_vol))
                 if not modern:
                     if oi is not None and oi > 0 and float(oi).is_integer():
                         legacy_ois.append(int(oi))
                     if typ == 'FUT' and vol and vol > 0 and close > 0:
-                        val_lakh = _numeric(row.get('VAL_INLAKH'))
+                        val_lakh = _numeric(_cell(cells, idx_val_lakh))
                         if val_lakh and val_lakh > 0:
                             est = (val_lakh * 100000.0) / (close * vol)
                             if 1 <= est <= 1000000:
@@ -153,7 +178,7 @@ class LocalNseArchive:
                     'oi': oi,
                     'volume': vol if (vol is not None and vol > 0) else None,
                 })
-                ref = _numeric(row.get('UndrlygPric')) if modern else None
+                ref = _numeric(_cell(cells, idx_und)) if modern else None
                 if ref and ref > 0:
                     refs.add(ref)
 
@@ -334,6 +359,28 @@ class LocalNseArchive:
             'resolution': 'daily',
             'asOf': as_of,
         }
+
+    def underlying_series(self, symbol: str, start: str, end: str) -> list:
+        symbol = str(symbol or '').strip().upper()
+        if not re.fullmatch(r'[A-Z0-9&._-]{1,40}', symbol):
+            raise ValueError('Invalid NSE symbol')
+        date.fromisoformat(start)
+        date.fromisoformat(end)
+        entries = self._entries()
+        chosen = [r for r in entries if start <= r['date'] <= end and symbol in r.get('symbols', {})]
+        out = []
+        for entry in chosen[-366:]:
+            _, spot, _ = self._read_symbol_day(entry, symbol)
+            if spot is not None and spot > 0:
+                val = round(float(spot), 2)
+                out.append({
+                    'timestamp': f"{entry['date']}T15:30",
+                    'open': val,
+                    'high': val,
+                    'low': val,
+                    'close': val,
+                })
+        return out
 
     def coverage(self, symbol: str = '') -> dict:
         if not self.available():

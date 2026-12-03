@@ -31,7 +31,7 @@ a,[data-theme=dark] a{color:var(--accent)}
 main{padding-top:26px}
 .terminal-title{padding:10px 0 18px;align-items:center;margin-bottom:0}
 .terminal-title h1{font-size:clamp(25px,3vw,36px);font-weight:700;letter-spacing:-.045em;line-height:1.15;color:var(--ink)}
-#mode-label{font-size:12px;font-weight:500;line-height:1.7;max-width:390px;color:var(--muted)}
+#mode-label{font-size:12px;font-weight:500;line-height:1.5;max-width:none;color:var(--muted)}
 .lab-jumps{gap:10px;margin-bottom:20px}
 .lab-jumps a{border-radius:8px;background:var(--nav-bg);color:var(--nav-ink);border-color:var(--nav-border);font-size:13px;font-weight:600;padding:10px 14px;min-height:44px}
 .lab-jumps a:hover{background:var(--control-hover)}.lab-jumps span{color:var(--accent);font-weight:600}

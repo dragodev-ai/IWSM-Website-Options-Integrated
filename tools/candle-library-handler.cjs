@@ -3,9 +3,21 @@ const path = require('node:path');
 const fs = require('node:fs');
 const cp = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-const python = process.env.IWSM_PYTHON_PATH || path.join(root, 'ui-elements/finstack-mcp/.venv/Scripts/python.exe');
+function resolvePython() {
+  const candidates = [
+    process.env.IWSM_PYTHON_PATH,
+    path.join(root, 'ui-elements/finstack-mcp/.venv/Scripts/python.exe'),
+    path.join(root, 'backend/aliceblue/.venv/Scripts/python.exe'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return 'python';
+}
+const python = resolvePython();
 const script = path.join(__dirname, 'candle-library.py');
-const db = process.env.IWSM_CANDLE_DB_PATH || path.join(root, 'market-data/candle-library.sqlite3');
+const marketDir = process.env.IWSM_MARKET_DATA_DIR || path.join(root, 'market-data');
+const db = process.env.IWSM_CANDLE_DB_PATH || path.join(marketDir, 'candle-library.sqlite3');
 const MAX_BODY = 10 * 1024 * 1024, MAX_CACHE = 16 * 1024 * 1024;
 const windows = new Map();
 let cacheBytes = 0, active = 0;
@@ -71,7 +83,7 @@ module.exports = async (req,res,url) => {
     if (hit && Date.now()-hit.time < 600000) { windows.delete(key); windows.set(key,hit); return reply(200,hit.body); }
     if (hit) { windows.delete(key); cacheBytes -= hit.bytes; }
     if (active >= 4) return reply(429,{success:false,error:'The local candle library is busy; retry shortly.'});
-    if (!fs.existsSync(python)) return reply(503,{success:false,error:'The local Python runtime is unavailable.'});
+    if (python !== 'python' && !fs.existsSync(python)) return reply(503,{success:false,error:'The local Python runtime is unavailable.'});
     active++;
     let data;
     try { data = await run(body); } finally { active--; }

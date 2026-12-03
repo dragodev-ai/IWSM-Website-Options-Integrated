@@ -19,8 +19,10 @@ let catalog = null, activeLoads = 0;
 const windows = new Map(), reads = new Map(), MAX_CACHE_BYTES = 64 * 1024 * 1024, MAX_WINDOWS = 8, TTL = 10 * 60 * 1000, MAX_CONCURRENT_LOADS = 4;
 let cacheBytes = 0;
 
+const marketDir = process.env.IWSM_MARKET_DATA_DIR || path.join(root, 'market-data');
+
 function archiveVersion() {
-  try { return fs.statSync(path.join(root, 'market-data/nse-derivatives/archive.sqlite3')).mtimeMs; }
+  try { return fs.statSync(path.join(marketDir, 'nse-derivatives/archive.sqlite3')).mtimeMs; }
   catch { return 0; }
 }
 
@@ -56,7 +58,7 @@ module.exports = async (req, res, url) => {
   };
   if (req.method !== 'GET') return reply(405, { success: false, error: 'Use GET.' });
   if (url.searchParams.get('mode') === 'workbook') {
-    const workbook = path.join(root, 'market-data/nse-derivatives/NSE Derivatives 5-Year Catalog.xlsx');
+    const workbook = path.join(marketDir, 'nse-derivatives/NSE Derivatives 5-Year Catalog.xlsx');
     if (!fs.existsSync(workbook)) return reply(404, { success: false, error: 'The Excel catalog is not ready.' });
     res.writeHead(200, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

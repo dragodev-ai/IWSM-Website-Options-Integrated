@@ -38,7 +38,7 @@
     const days = p => Math.max(0, (Date.parse(p.expiry + 'T15:30:00+05:30') - M.instant(s.cursor)) / DAY);
     const models = positions.map(p => ({p, iv:p.type === 'FUT' ? 0 : d.metadata?.modelled ? d.metadata.iv / 100 : Q.impliedVolatility(p.type, spot, p.strike, days(p), p.mark, rate, q)}));
     const valid = model => model.p.type === 'FUT' || finite(model.iv) && model.iv >= 0;
-    const rows = models.map(model => ({id:model.p.id, type:model.p.type, strike:model.p.strike, expiry:model.p.expiry, iv:valid(model) ? model.iv * 100 : null, greeks:valid(model) ? E.greeks(model.p.type, spot, model.p.strike, days(model.p), model.iv, rate, q) : null, units:model.p.remainingUnits, side:model.p.side}));
+    const rows = models.map(model => ({id:model.p.id, type:model.p.type, strike:model.p.strike, expiry:model.p.expiry, iv:valid(model) ? model.iv * 100 : null, greeks:valid(model) ? E.greeks(model.p.type, spot, model.p.strike, days(model.p), model.iv, rate, q, basis === 'future') : null, units:model.p.remainingUnits, side:model.p.side}));
     const total = {delta:0, gamma:0, theta:0, vega:0, rho:0};
     let missing = false;
     for (const row of rows) {
@@ -49,8 +49,14 @@
     if (typeof payoffDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(payoffDate) || !Number.isFinite(Date.parse(payoffDate + 'T00:00:00Z')) || new Date(payoffDate + 'T00:00:00Z').toISOString().slice(0, 10) !== payoffDate || payoffDate < s.cursor.slice(0, 10) || payoffDate > expiry) throw Error('Choose a valid pay-off date from the replay date through the earliest open expiry.');
     const isExpiryPayoff = payoffDate === expiry;
     const at = Date.parse(payoffDate + 'T15:30:00+05:30'), curve = [];
-    for (let i = 0; i <= 100; i++) {
-      const price = spot * (.85 + i * .003);
+    const optStrikes = positions.filter(p => p.type !== 'FUT' && finite(p.strike) && p.strike > 0).map(p => p.strike);
+    const maxStrikeDist = optStrikes.length ? Math.max(...optStrikes.map(k => Math.abs(k - spot))) : 0;
+    const halfSpan = Math.max(spot * 0.15, maxStrikeDist * 1.25 + spot * 0.03);
+    const curveLo = Math.max(0.01, spot - halfSpan);
+    const curveHi = spot + halfSpan;
+    const curveSteps = 120;
+    for (let i = 0; i <= curveSteps; i++) {
+      const price = curveLo + (curveHi - curveLo) * i / curveSteps;
       let now = v.realized - v.costs, end = now;
       for (const model of models) {
         const p = model.p, units = p.side * p.remainingUnits;
