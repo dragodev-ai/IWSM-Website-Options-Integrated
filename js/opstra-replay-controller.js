@@ -689,6 +689,7 @@
       ]);
       const STATIC_SNAP_SYMS = new Set(['ADANIGREEN', 'BANKNIFTY', 'NIFTY', 'RELIANCE']);
 
+      const CACHE_VER = '20261203-25d';
       let staticInstCache = null;
       let staticExpCache = null;
       let universalFnoPromise = null;
@@ -700,7 +701,7 @@
         universalFnoPromise = (async () => {
           if (root.location?.protocol !== 'file:') {
             try {
-              const r = await fetch('assets/market-cache/fno-all-archive.json');
+              const r = await fetch('assets/market-cache/fno-all-archive.json?v=' + CACHE_VER);
               if (r.ok) {
                 root.IWSMFnoArchiveBundle = await r.json();
                 return root.IWSMFnoArchiveBundle;
@@ -710,7 +711,7 @@
           if (typeof document !== 'undefined') {
             await new Promise(resolve => {
               const sc = document.createElement('script');
-              sc.src = 'js/fno-archive-bundle.js';
+              sc.src = 'js/fno-archive-bundle.js?v=' + CACHE_VER;
               sc.onload = resolve;
               sc.onerror = resolve;
               document.head.appendChild(sc);
@@ -794,7 +795,7 @@
         if (p === '/api/aliceblue/market-status') return jsonSynthResponse({ marketStatus: mkt, snapshotCoverage: { hasSnapshots: false } });
         if (p === '/api/aliceblue/instruments') {
           if (!staticInstCache) {
-            const r = await fetch('assets/market-cache/instruments.json');
+            const r = await fetch('assets/market-cache/instruments.json?v=' + CACHE_VER);
             if (!r.ok) return jsonSynthResponse({ detail: 'Static instrument catalog unavailable' }, 404);
             staticInstCache = await r.json();
           }
@@ -880,7 +881,7 @@
 
           // 3. Current / Recent expiries from expiries.json or fno-all-archive.json
           if (!staticExpCache) {
-            const r = await fetch('assets/market-cache/expiries.json');
+            const r = await fetch('assets/market-cache/expiries.json?v=' + CACHE_VER);
             staticExpCache = r.ok ? await r.json() : {};
           }
           const hit = staticExpCache[exch + '|' + sym];
