@@ -31,6 +31,7 @@ PUBLIC_GET_PATHS = {
     PREFIX + '/snapshots/replay',
     PREFIX + '/recorder/status',
     PREFIX + '/underlying-candles',
+    PREFIX + '/iv-chart',
 }
 
 logger = logging.getLogger('iwsm.aliceblue')
@@ -1035,6 +1036,11 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
         install_portfolio(app, db_path=str(Path(db).with_name('opstra-portfolio.sqlite3')), prefix=PREFIX)
     except Exception as _pf_exc:
         log_event('warning', 'portfolio_init_skipped', error=str(_pf_exc))
+    try:
+        from iv_chart_service import install_iv_chart
+        install_iv_chart(app, prefix=PREFIX, nse_archive=nse_archive, parquet_store=parquet_store)
+    except Exception as _iv_exc:
+        log_event('warning', 'iv_chart_init_skipped', error=str(_iv_exc))
     log_event(
         'info',
         'market_data_service_initialized',

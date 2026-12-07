@@ -2290,3 +2290,39 @@ html[data-theme="dark"] #options-simulator .opstra-side-seg [data-side="-1"].sel
     grid-template-columns: 1fr;
   }
 }
+
+/* Opstra-parity Simulator [B]/[S] leg badge, closed-leg red dot & disabled Greeks checks */
+#options-simulator .opstra-leg-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  margin-right: 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #ffffff;
+  vertical-align: middle;
+}
+#options-simulator .opstra-leg-badge.is-buy {
+  background: var(--op-gain, #126744);
+}
+#options-simulator .opstra-leg-badge.is-sell {
+  background: var(--op-loss, #c62828);
+}
+#options-simulator .opstra-dot-toggle.is-closed {
+  color: #ef4444 !important;
+  opacity: 0.9;
+  cursor: default;
+}
+#options-simulator .opstra-act-icon:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+#options-simulator .opstra-check-item.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

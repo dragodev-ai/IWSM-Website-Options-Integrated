@@ -217,8 +217,8 @@
                 </div>
               </div>
               <div class="ob-quote-chips">
-                <span class="ob-quote-chip" id="ob-chip-price-wrap"><span id="ob-chip-price-lbl">Option Price:</span> <strong id="ob-chip-price">—</strong></span>
-                <span class="ob-quote-chip" id="ob-chip-iv-wrap">Option IV: <strong id="ob-chip-iv">—</strong></span>
+                <button type="button" class="ob-quote-chip ob-quote-btn" id="ob-chip-price-wrap" title="Click to set custom entry price"><span id="ob-chip-price-lbl">Option Price:</span> <strong id="ob-chip-price">—</strong></button>
+                <button type="button" class="ob-quote-chip ob-quote-btn" id="ob-chip-iv-wrap" title="Click to set custom IV">Option IV: <strong id="ob-chip-iv">—</strong></button>
               </div>
               <button type="submit" class="ob-btn-add" id="ob-btn-add">ADD POSITION</button>
             </div>
@@ -287,6 +287,7 @@
                     <button type="button" data-save-bucket="custom"><i class="ob-menu-dot ob-dot-custom">●</i><span>Custom Portfolio</span></button>
                   </div>
                 </div>
+                <button type="button" class="ob-btn-primary ob-save-direct-btn" id="ob-save-direct">SAVE</button>
               </div>
             </div>
           </div>
@@ -378,7 +379,7 @@
                     <input type="range" id="ob-sl-spot" min="-20" max="20" step="0.5" value="0" aria-label="Spot percentage shift">
                     <span class="ob-sl-val ob-sl-val-spot" id="ob-sl-spot-val">0%</span>
                   </div>
-                  <span class="ob-sl-help" title="Simulate underlying spot price % move on T+N P&amp;L and Greeks">?</span>
+                  <span class="ob-sl-help" title="Spot % change shows the effect of underlying price movement on the pay-off of your strategy.">?</span>
                 </div>
                 <div class="ob-slider-row">
                   <span class="ob-sl-lbl">IV (%):</span>
@@ -386,7 +387,7 @@
                     <input type="range" id="ob-sl-iv" min="-15" max="30" step="0.5" value="0" aria-label="IV percentage point shift">
                     <span class="ob-sl-val ob-sl-val-iv" id="ob-sl-iv-val">0</span>
                   </div>
-                  <span class="ob-sl-help" title="Shift Implied Volatility in percentage points across all option legs">?</span>
+                  <span class="ob-sl-help" title="IV % change shows the effect of increasing or decreasing Implied Volatility across all option legs.">?</span>
                 </div>
                 <div class="ob-slider-row">
                   <span class="ob-sl-lbl">Next n Days:</span>
@@ -394,7 +395,7 @@
                     <input type="range" id="ob-sl-days" min="0" max="30" step="1" value="0" aria-label="Next n Days elapsed">
                     <span class="ob-sl-val ob-sl-val-days" id="ob-sl-days-val">0</span>
                   </div>
-                  <span class="ob-sl-help" title="Advance time forward by n calendar days (synced with Pay-off Date)">?</span>
+                  <span class="ob-sl-help" title="Advance time forward by n calendar days (synced with Pay-off Date; disabled at 0 DTE).">?</span>
                 </div>
                 <div class="ob-sliders-reset-row" id="ob-sliders-reset-row" hidden>
                   <button type="button" class="ob-btn-reset-sl" id="ob-btn-reset-sl">Reset What-If Sliders</button>
@@ -435,6 +436,9 @@
     let activeTradeName = '';
     let activeTradePortfolio = 'paper';
     let activeTradeNotes = '';
+    let customManualPrice = null;
+    let customManualIv = null;
+    let futuresChartInst = null;
     let modal = null;
     let toastTimer = null;
 
@@ -974,6 +978,22 @@
         </form>
       `);
       const form = dom.querySelector('form');
+      form.elements.expiry.onchange = async () => {
+        const nextChosen = form.elements.expiry.value;
+        await F.loadExpiryChain(snap, nextChosen);
+        const nextChain = snap.chainsByExpiry[nextChosen] || [];
+        const nextStrikes = nextChain.map(r => r.strike);
+        if (!nextStrikes.length) return;
+        const nextStep = nextStrikes.length >= 2 ? Math.min(...nextStrikes.slice(1).map((k, i) => k - nextStrikes[i]).filter(d => d > 0)) : 50;
+        const nextAtm = pickNearestStrike(nextStrikes, snap.spot || snap.futures || refPx);
+        tpl.legs.forEach(([, type, offset = 0], idx) => {
+          if (type === 'FUT') return;
+          const sel = form.elements['strike_' + idx];
+          if (!sel) return;
+          const defK = pickNearestStrike(nextStrikes, nextAtm + offset * nextStep);
+          sel.innerHTML = nextStrikes.map(k => `<option value="${k}" ${k === defK ? 'selected' : ''}>${k} ${type}</option>`).join('');
+        });
+      };
       form.onclick = e => {
         if (e.target.dataset.closeM) closeModal();
         if (e.target.dataset.mult) form.elements.mult.value = Math.max(1, Math.min(500, (+form.elements.mult.value || 1) + +e.target.dataset.mult));
@@ -1001,8 +1021,9 @@
     }
 
     // === Manual Form Sync ===
-    function syncManualForm(preserveStrike = false) {
+    function syncManualForm(preserveStrike = false, keepOverrides = false) {
       if (!snap) return;
+      if (!keepOverrides) { customManualPrice = null; customManualIv = null; }
       const seg = el('segment').value;
       const isOpt = seg === 'Options';
       el('strike-wrap').hidden = !isOpt;
@@ -1031,12 +1052,16 @@
         const optType = el('opttype').value;
         const hit = rows.find(r => r.strike === activeK);
         const sideObj = optType === 'CE' ? hit?.ce : hit?.pe;
-        el('chip-price').textContent = sideObj && sideObj.ltp > 0 ? trimZero(sideObj.ltp, 2) : '—';
-        el('chip-iv').textContent = sideObj && Number.isFinite(sideObj.iv) ? trimZero(sideObj.iv, 2) : (sideObj && sideObj.ltp > 0 ? '0' : '—');
+        const dispPx = customManualPrice !== null ? customManualPrice : (sideObj && sideObj.ltp > 0 ? sideObj.ltp : null);
+        const dispIv = customManualIv !== null ? customManualIv : (sideObj && Number.isFinite(sideObj.iv) ? sideObj.iv : (sideObj && sideObj.ltp > 0 ? 0 : null));
+        el('chip-price').textContent = dispPx !== null ? trimZero(dispPx, 2) : '—';
+        el('chip-iv').textContent = dispIv !== null ? trimZero(dispIv, 2) : '—';
       } else {
-        const fPx = snap.futuresByExpiry?.[chosenExp] || snap.futures || snap.spot;
+        const fPx = customManualPrice !== null ? customManualPrice : (snap.futuresByExpiry?.[chosenExp] || snap.futures || snap.spot);
         el('chip-price').textContent = Number.isFinite(fPx) ? trimZero(fPx, 2) : '—';
       }
+      el('chip-price-wrap').classList.toggle('is-custom', customManualPrice !== null);
+      el('chip-iv-wrap').classList.toggle('is-custom', customManualIv !== null);
     }
 
     // === Option Chain Accordion (Exact 11 Opstra Columns + B/S Speed-Dial) ===
@@ -1078,10 +1103,10 @@
         const isMaxC = maxCallOi > 0 && ce?.oi === maxCallOi;
         const isMaxP = maxPutOi > 0 && pe?.oi === maxPutOi;
         const callLtpCell = ce && ce.ltp > 0
-          ? `<td class="ob-td-ltp ob-ltp-call" tabindex="0"><span class="ob-ltp-val">${trimZero(ce.ltp, 2)}</span><span class="ob-bs-dial ob-dial-call"><button type="button" class="ob-dial-b" data-oc-add="CE" data-oc-k="${r.strike}" data-oc-side="1" title="Buy ${r.strike} CE">B</button><button type="button" class="ob-dial-s" data-oc-add="CE" data-oc-k="${r.strike}" data-oc-side="-1" title="Sell ${r.strike} CE">S</button></span></td>`
+          ? `<td class="ob-td-ltp ob-ltp-call" data-oc-fill="CE" data-oc-k="${r.strike}" tabindex="0" title="Click to load ${r.strike} CE in form, or use B/S"><span class="ob-ltp-val">${trimZero(ce.ltp, 2)}</span><span class="ob-bs-dial ob-dial-call"><button type="button" class="ob-dial-b" data-oc-add="CE" data-oc-k="${r.strike}" data-oc-side="1" title="Buy ${r.strike} CE">B</button><button type="button" class="ob-dial-s" data-oc-add="CE" data-oc-k="${r.strike}" data-oc-side="-1" title="Sell ${r.strike} CE">S</button></span></td>`
           : '<td class="ob-td-ltp">-</td>';
         const putLtpCell = pe && pe.ltp > 0
-          ? `<td class="ob-td-ltp ob-ltp-put" tabindex="0"><span class="ob-bs-dial ob-dial-put"><button type="button" class="ob-dial-b" data-oc-add="PE" data-oc-k="${r.strike}" data-oc-side="1" title="Buy ${r.strike} PE">B</button><button type="button" class="ob-dial-s" data-oc-add="PE" data-oc-k="${r.strike}" data-oc-side="-1" title="Sell ${r.strike} PE">S</button></span><span class="ob-ltp-val">${trimZero(pe.ltp, 2)}</span></td>`
+          ? `<td class="ob-td-ltp ob-ltp-put" data-oc-fill="PE" data-oc-k="${r.strike}" tabindex="0" title="Click to load ${r.strike} PE in form, or use B/S"><span class="ob-bs-dial ob-dial-put"><button type="button" class="ob-dial-b" data-oc-add="PE" data-oc-k="${r.strike}" data-oc-side="1" title="Buy ${r.strike} PE">B</button><button type="button" class="ob-dial-s" data-oc-add="PE" data-oc-k="${r.strike}" data-oc-side="-1" title="Sell ${r.strike} PE">S</button></span><span class="ob-ltp-val">${trimZero(pe.ltp, 2)}</span></td>`
           : '<td class="ob-td-ltp">-</td>';
         return `<tr${isAtm ? ' class="ob-row-atm"' : ''}>
           <td>${ce && Number.isFinite(ce.itmProb) ? trimZero(ce.itmProb, 1) : '-'}</td>
@@ -1099,8 +1124,9 @@
       }).join('');
     }
 
-    // === Futures Chart Renderer ===
+    // === Futures Chart Renderer (Interactive ECharts Candlestick + 1σ/2σ Cone, Opstra Parity) ===
     function renderFuturesChart(container) {
+      if (futuresChartInst) { try { futuresChartInst.dispose(); } catch {} futuresChartInst = null; }
       const hist = snap?.priceHistory || [];
       if (!hist.length) {
         container.innerHTML = '<p class="ob-empty">Historical futures price series unavailable for ' + esc(snap?.symbol || '') + '.</p>';
@@ -1111,17 +1137,6 @@
       const minDate = futuresZoom === 'ytd' ? latestIso.slice(0, 4) + '-01-01' : (cutoffDays < 9999 ? addDaysIso(latestIso, -cutoffDays) : '');
       const sliced = minDate ? hist.filter(p => p.date >= minDate) : hist;
       const pts = sliced.length ? sliced : hist;
-
-      const W = 860, H = 310, L = 66, R = 20, T = 20, B = 38, pw = W - L - R, ph = H - T - B;
-      const vals = pts.map(p => p.futures || p.close || p.spot);
-      const yMin = Math.min(...vals) * 0.996, yMax = Math.max(...vals) * 1.004;
-      const sx = i => L + (pts.length <= 1 ? pw / 2 : (i / (pts.length - 1)) * pw);
-      const sy = v => T + (1 - (v - yMin) / (yMax - yMin || 1)) * ph;
-
-      const linePath = pts.map((p, i) => (i === 0 ? 'M' : 'L') + sx(i).toFixed(1) + ',' + sy(vals[i]).toFixed(1)).join(' ');
-      const areaPath = linePath + ` L${sx(pts.length - 1).toFixed(1)},${(T + ph).toFixed(1)} L${sx(0).toFixed(1)},${(T + ph).toFixed(1)} Z`;
-      const yTicks = [0, 0.25, 0.5, 0.75, 1].map(f => yMax - f * (yMax - yMin));
-      const xStep = Math.max(1, Math.floor(pts.length / 6));
 
       container.innerHTML = `
         <div class="ob-fut-chart-bar">
@@ -1134,60 +1149,180 @@
             <span>To <strong>${esc(F.formatStampDDMMMYYYY(pts.at(-1).date))}</strong></span>
           </div>
         </div>
-        <div class="ob-fut-svg-wrap">
-          <svg viewBox="0 0 ${W} ${H}" class="ob-fut-svg" role="img" aria-label="${esc(snap.symbol)} futures price history">
-            ${yTicks.map(v => `<line x1="${L}" y1="${sy(v).toFixed(1)}" x2="${W - R}" y2="${sy(v).toFixed(1)}" stroke="var(--ob-border)" stroke-opacity="0.55"/><text x="${L - 8}" y="${(sy(v) + 4).toFixed(1)}" text-anchor="end" fill="var(--ob-muted)" font-size="11">${numUs(v, 0)}</text>`).join('')}
-            ${pts.filter((_, i) => i % xStep === 0 || i === pts.length - 1).map(p => {
-              const idx = pts.indexOf(p);
-              return `<text x="${sx(idx).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="var(--ob-muted)" font-size="10.5">${esc(p.date.slice(5))}</text>`;
-            }).join('')}
-            <path d="${areaPath}" fill="var(--ob-accent)" fill-opacity="0.12"/>
-            <path d="${linePath}" fill="none" stroke="var(--ob-accent)" stroke-width="2.2"/>
-            ${pts.map((p, i) => `<circle cx="${sx(i).toFixed(1)}" cy="${sy(vals[i]).toFixed(1)}" r="3.2" fill="var(--ob-accent)"><title>${esc(p.date)}: ₹${trimZero(vals[i], 2)}</title></circle>`).join('')}
-          </svg>
-        </div>`;
+        <div class="ob-fut-echarts" id="ob-fut-echarts" style="width:100%;height:340px;"></div>`;
 
       container.querySelectorAll('[data-fzoom]').forEach(b => {
         b.onclick = () => { futuresZoom = b.dataset.fzoom; renderFuturesChart(container); };
       });
+
+      const stage = container.querySelector('#ob-fut-echarts');
+      const hasOhlc = pts.some(p => Number.isFinite(p.open) && Number.isFinite(p.high) && Number.isFinite(p.low) && p.high !== p.low);
+      if (root.echarts && stage) {
+        const isDark = document.documentElement.dataset.theme === 'dark';
+        const horizon = Math.max(1, getHorizonDte() || 14);
+        const ivDec = Math.max(0.05, ((snap?.atmIv || 15) + ivShiftPp) / 100);
+        const lastPx = pts.at(-1).close || pts.at(-1).futures || pts.at(-1).spot;
+        const projSteps = Math.min(18, Math.max(5, Math.round(horizon / 2)));
+        const dates = pts.map(p => p.date);
+        const ohlc = pts.map(p => {
+          const c = p.close || p.futures || p.spot;
+          return [p.open || c, c, p.low || c, p.high || c];
+        });
+        const p1Up = new Array(pts.length).fill(null);
+        const p1Dn = new Array(pts.length).fill(null);
+        const p2Up = new Array(pts.length).fill(null);
+        const p2Dn = new Array(pts.length).fill(null);
+        p1Up[pts.length - 1] = p1Dn[pts.length - 1] = p2Up[pts.length - 1] = p2Dn[pts.length - 1] = lastPx;
+        for (let step = 1; step <= projSteps; step++) {
+          const dAhead = Math.round((horizon * step) / projSteps);
+          dates.push(addDaysIso(latestIso, Math.max(step, dAhead)));
+          ohlc.push([null, null, null, null]);
+          const sig = lastPx * ivDec * Math.sqrt(Math.max(1, dAhead) / 365);
+          p1Up.push(Number((lastPx + sig).toFixed(2)));
+          p1Dn.push(Number(Math.max(1, lastPx - sig).toFixed(2)));
+          p2Up.push(Number((lastPx + 2 * sig).toFixed(2)));
+          p2Dn.push(Number(Math.max(1, lastPx - 2 * sig).toFixed(2)));
+        }
+        futuresChartInst = root.echarts.init(stage);
+        futuresChartInst.setOption({
+          animation: false,
+          backgroundColor: 'transparent',
+          tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
+          grid: { left: 64, right: 24, top: 24, bottom: 32 },
+          xAxis: {
+            type: 'category',
+            data: dates,
+            axisLabel: { color: isDark ? '#9fb5d1' : '#4a6359', fontSize: 10.5 },
+            axisLine: { lineStyle: { color: isDark ? '#284261' : '#cfe2d7' } },
+          },
+          yAxis: {
+            scale: true,
+            axisLabel: { color: isDark ? '#9fb5d1' : '#4a6359', fontSize: 10.5 },
+            splitLine: { lineStyle: { color: isDark ? 'rgba(104,168,255,0.12)' : 'rgba(18,103,68,0.1)', type: 'dashed' } },
+          },
+          series: [
+            hasOhlc
+              ? { name: snap.symbol, type: 'candlestick', data: ohlc, itemStyle: { color: '#16a34a', color0: '#dc2626', borderColor: '#16a34a', borderColor0: '#dc2626' } }
+              : { name: snap.symbol, type: 'line', showSymbol: false, data: ohlc.map(v => v[1]), lineStyle: { width: 2.2, color: isDark ? '#68a8ff' : '#126744' } },
+            { name: '+1σ Cone', type: 'line', showSymbol: false, lineStyle: { width: 1.5, type: 'dashed', color: '#14b8a6' }, data: p1Up },
+            { name: '-1σ Cone', type: 'line', showSymbol: false, lineStyle: { width: 1.5, type: 'dashed', color: '#14b8a6' }, data: p1Dn },
+            { name: '+2σ Cone', type: 'line', showSymbol: false, lineStyle: { width: 1.3, type: 'dotted', color: '#f59e0b' }, data: p2Up },
+            { name: '-2σ Cone', type: 'line', showSymbol: false, lineStyle: { width: 1.3, type: 'dotted', color: '#f59e0b' }, data: p2Dn },
+          ],
+        });
+        setTimeout(() => { try { futuresChartInst?.resize(); } catch {} }, 40);
+      }
     }
 
-    // === IV Chart Modal (<SYM> IV Chart) ===
+    // === Full Opstra-Parity Implied Volatility Charts Navigation ===
     function openIvChartModal() {
       if (!snap) return;
-      const ivHist = snap.ivHistory || [];
-      let chartHtml = '<p class="ob-empty">Historical IV observations are not available for ' + esc(snap.symbol) + ' in the current cache.</p>';
-      if (ivHist.length >= 2) {
-        const W = 700, H = 260, L = 58, R = 58, T = 20, B = 36, pw = W - L - R, ph = H - T - B;
-        const spVals = ivHist.map(p => p.spot), ivVals = ivHist.map(p => p.iv);
-        const spMin = Math.min(...spVals) * 0.995, spMax = Math.max(...spVals) * 1.005;
-        const ivMin = Math.max(0, Math.min(...ivVals) - 1.5), ivMax = Math.max(...ivVals) + 1.5;
-        const sx = i => L + (i / (ivHist.length - 1)) * pw;
-        const ySp = v => T + (1 - (v - spMin) / (spMax - spMin || 1)) * ph;
-        const yIv = v => T + (1 - (v - ivMin) / (ivMax - ivMin || 1)) * ph;
-        const spPath = ivHist.map((p, i) => (i === 0 ? 'M' : 'L') + sx(i).toFixed(1) + ',' + ySp(p.spot).toFixed(1)).join(' ');
-        const ivPath = ivHist.map((p, i) => (i === 0 ? 'M' : 'L') + sx(i).toFixed(1) + ',' + yIv(p.iv).toFixed(1)).join(' ');
-        chartHtml = `
-          <div class="ob-iv-head-meta">
-            <span>Current ATM IV: <strong>${Number.isFinite(snap.atmIv) ? trimZero(snap.atmIv, 2) + '%' : '—'}</strong></span>
-            <span>IV Percentile: <strong>${Number.isFinite(snap.ivPercentile) ? trimZero(snap.ivPercentile, 2) : '—'}</strong></span>
-            <span>Sessions: <strong>${ivHist.length}</strong></span>
-          </div>
-          <div class="ob-iv-legend"><span style="color:var(--ob-accent)">━ Underlying Spot</span><span style="color:var(--ob-gain)">━ ATM IV (%)</span></div>
-          <svg viewBox="0 0 ${W} ${H}" class="ob-iv-svg">
-            ${[0, 0.25, 0.5, 0.75, 1].map(f => {
-              const py = T + f * ph;
-              return `<line x1="${L}" y1="${py.toFixed(1)}" x2="${W - R}" y2="${py.toFixed(1)}" stroke="var(--ob-border)" stroke-opacity="0.5"/>
-                <text x="${L - 6}" y="${(py + 4).toFixed(1)}" text-anchor="end" fill="var(--ob-accent)" font-size="10">${numUs(spMax - f * (spMax - spMin), 0)}</text>
-                <text x="${W - R + 6}" y="${(py + 4).toFixed(1)}" text-anchor="start" fill="var(--ob-gain)" font-size="10">${numFixed(ivMax - f * (ivMax - ivMin), 1)}%</text>`;
-            }).join('')}
-            <path d="${spPath}" fill="none" stroke="var(--ob-accent)" stroke-width="2"/>
-            <path d="${ivPath}" fill="none" stroke="var(--ob-gain)" stroke-width="2.2"/>
-            <text x="${L}" y="${H - 10}" fill="var(--ob-muted)" font-size="10">${esc(ivHist[0].date)}</text>
-            <text x="${W - R}" y="${H - 10}" text-anchor="end" fill="var(--ob-muted)" font-size="10">${esc(ivHist.at(-1).date)}</text>
-          </svg>`;
+      if (root.IWSMIvChart?.open) {
+        root.IWSMIvChart.open(snap.symbol, 'builder-start');
+      } else {
+        root.location.hash = '#iv-chart/' + encodeURIComponent(snap.symbol);
       }
-      openModal(snap.symbol + ' Implied Volatility Chart (EOD)', chartHtml, true);
+    }
+
+    // === Exit Position Modal (Exact Opstra Partial/Full Exit with Custom Exit Price) ===
+    function openExitLegModal(leg) {
+      if (leg.closed) {
+        leg.closed = false;
+        leg.exit = 0;
+        renderAll();
+        showToast('Reopened position.');
+        return;
+      }
+      const oppBadge = leg.side === 1 ? '<span class="ob-side-badge is-sell">SELL</span>' : '<span class="ob-side-badge is-buy">BUY</span>';
+      const titleName = `${snap.symbol} ${F.isoToOpstraExpiry(leg.expiry)} ${leg.type === 'FUT' ? 'FUTURES' : leg.strike + leg.type}`;
+      const dom = openModal('EXIT POSITION', `
+        <form class="ob-edit-form">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">${oppBadge}<strong>${esc(titleName)}</strong></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <label class="ob-underline-field"><input type="text" value="${trimZero(leg.entry, 2)}" readonly><span>ENTRY PRICE</span></label>
+            <label class="ob-underline-field"><input type="text" value="${leg.lots}" readonly><span>CURRENT NO. OF LOTS</span></label>
+            <label class="ob-underline-field"><input type="number" name="exitPrice" step="0.05" min="0" value="${Number.isFinite(leg.current) ? leg.current : leg.entry}" required><span>EXIT PRICE</span></label>
+            <div class="ob-qty-wrap" style="flex-direction:column;align-items:flex-start;gap:4px;">
+              <span class="ob-qty-lbl">NO. OF LOTS TO EXIT</span>
+              <div class="ob-stepper">
+                <button type="button" data-exlots="-1">−</button>
+                <input type="number" name="exitLots" value="${leg.lots}" min="1" max="${leg.lots}" required>
+                <button type="button" data-exlots="1">+</button>
+              </div>
+            </div>
+          </div>
+          <div class="ob-edit-foot" style="justify-content:space-between;align-items:center;">
+            <span style="font-size:0.82rem;color:var(--ob-muted);font-weight:600;">LTP: ${trimZero(leg.current, 2)}</span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="ob-btn-text" data-close-m="1">CANCEL</button>
+              <button type="submit" class="ob-btn-primary">EXIT</button>
+            </div>
+          </div>
+        </form>
+      `);
+      const form = dom.querySelector('form');
+      form.onclick = e => {
+        if (e.target.dataset.closeM) closeModal();
+        if (e.target.dataset.exlots) {
+          form.elements.exitLots.value = Math.max(1, Math.min(leg.lots, (+form.elements.exitLots.value || 1) + +e.target.dataset.exlots));
+        }
+      };
+      form.onsubmit = e => {
+        e.preventDefault();
+        const exLots = Math.max(1, Math.min(leg.lots, +form.elements.exitLots.value || leg.lots));
+        const exPx = Math.max(0, +form.elements.exitPrice.value || 0);
+        if (exLots < leg.lots) {
+          leg.lots -= exLots;
+          legs.push({ ...leg, id: uid('leg'), lots: exLots, exit: exPx, closed: true });
+        } else {
+          leg.exit = exPx;
+          leg.closed = true;
+        }
+        closeModal();
+        renderAll();
+        showToast(`Exited ${exLots}x ${titleName} @ ₹ ${trimZero(exPx, 2)}`);
+      };
+    }
+
+    // === Custom Price / IV Override Modal for Manual Entry Chips ===
+    function openQuoteOverrideModal(kind) {
+      if (!snap) return;
+      const isPrice = kind === 'price';
+      const curText = el(isPrice ? 'chip-price' : 'chip-iv').textContent.replace(/,/g, '');
+      const curNum = Number(curText);
+      const val = Number.isFinite(curNum) ? curNum : '';
+      const title = isPrice ? (el('segment').value === 'Futures' ? 'Custom Futures Entry Price' : 'Custom Option Entry Price') : 'Custom Option IV (%)';
+      const dom = openModal(title, `
+        <form class="ob-edit-form">
+          <label class="ob-underline-field">
+            <input type="number" name="val" step="${isPrice ? '0.05' : '0.1'}" min="0" value="${val}" required autofocus>
+            <span>${isPrice ? 'Enter Entry Price (₹)' : 'Enter Implied Volatility (%)'}</span>
+          </label>
+          <div class="ob-edit-foot">
+            <button type="button" class="ob-btn-text" data-reset-ov="1">USE LIVE</button>
+            <button type="button" class="ob-btn-text" data-close-m="1">CANCEL</button>
+            <button type="submit" class="ob-btn-primary">APPLY</button>
+          </div>
+        </form>
+      `);
+      const form = dom.querySelector('form');
+      form.onclick = e => {
+        if (e.target.dataset.closeM) closeModal();
+        if (e.target.dataset.resetOv) {
+          if (isPrice) customManualPrice = null; else customManualIv = null;
+          closeModal();
+          syncManualForm(true, true);
+        }
+      };
+      form.onsubmit = e => {
+        e.preventDefault();
+        const v = Number(form.elements.val.value);
+        if (Number.isFinite(v) && v >= 0) {
+          if (isPrice) customManualPrice = v; else customManualIv = v;
+        }
+        closeModal();
+        syncManualForm(true, true);
+      };
     }
 
     // === Edit Position Modal (Exact Opstra Layout: step_45_shot_1_edit_position_modal.png) ===
@@ -1242,6 +1377,22 @@
         </form>
       `);
       const form = dom.querySelector('form');
+      form.elements.expiry.onchange = async () => {
+        const nextChosen = form.elements.expiry.value;
+        await F.loadExpiryChain(snap, nextChosen);
+        const nextChain = snap.chainsByExpiry[nextChosen] || [];
+        const nextStrikes = nextChain.map(r => r.strike);
+        if (!nextStrikes.length) return;
+        const nextStep = nextStrikes.length >= 2 ? Math.min(...nextStrikes.slice(1).map((k, i) => k - nextStrikes[i]).filter(d => d > 0)) : 50;
+        const nextAtm = pickNearestStrike(nextStrikes, snap.spot || snap.futures || refPx);
+        tpl.legs.forEach(([, type, offset = 0], idx) => {
+          if (type === 'FUT') return;
+          const sel = form.elements['strike_' + idx];
+          if (!sel) return;
+          const defK = pickNearestStrike(nextStrikes, nextAtm + offset * nextStep);
+          sel.innerHTML = nextStrikes.map(k => `<option value="${k}" ${k === defK ? 'selected' : ''}>${k} ${type}</option>`).join('');
+        });
+      };
       form.onclick = e => {
         if (e.target.dataset.closeM) closeModal();
         if (e.target.dataset.elots) form.elements.lots.value = Math.max(1, Math.min(20000, (+form.elements.lots.value || 1) + +e.target.dataset.elots));
@@ -1342,10 +1493,11 @@
         el('g-pnl').textContent = moneySigned(ana.totalPnl, 2);
         el('g-pnl').className = ana.totalPnl > 0.01 ? 'ob-val-gain' : ana.totalPnl < -0.01 ? 'ob-val-loss' : '';
 
-        // Sync What-If Sliders
+        // Sync What-If Sliders (Next n Days disabled when DTE === 0, exact Opstra parity!)
         const dSl = el('sl-days');
         dSl.max = String(Math.max(1, ana.horizonDte));
         dSl.value = String(Math.min(ana.horizonDte, nextNDays));
+        dSl.disabled = ana.horizonDte <= 0;
         el('sl-spot').value = String(spotShiftPct);
         el('sl-iv').value = String(ivShiftPp);
         el('sl-spot-val').textContent = (spotShiftPct > 0 ? '+' : '') + spotShiftPct + '%';
@@ -1395,11 +1547,19 @@
             </table>
           </div>
           <div class="ob-greeks-checks">
-            <label class="ob-check-lbl"><input type="checkbox" id="ob-chk-dec" ${greeksInDecimals ? 'checked' : ''}><span>Greeks in Decimals</span></label>
-            <label class="ob-check-lbl"><input type="checkbox" id="ob-chk-rs" ${greeksInRs ? 'checked' : ''}><span>Greeks in Rs</span></label>
+            <label class="ob-check-lbl${greeksInRs ? ' is-disabled' : ''}"><input type="checkbox" id="ob-chk-dec" ${greeksInDecimals ? 'checked' : ''} ${greeksInRs ? 'disabled' : ''}><span>Greeks in Decimals</span></label>
+            <label class="ob-check-lbl${greeksInDecimals ? ' is-disabled' : ''}"><input type="checkbox" id="ob-chk-rs" ${greeksInRs ? 'checked' : ''} ${greeksInDecimals ? 'disabled' : ''}><span>Greeks in Rs</span></label>
           </div>`;
-        stage.querySelector('#ob-chk-dec').onchange = e => { greeksInDecimals = e.target.checked; renderAnalysisTabs(computeBuilderAnalytics()); };
-        stage.querySelector('#ob-chk-rs').onchange = e => { greeksInRs = e.target.checked; renderAnalysisTabs(computeBuilderAnalytics()); };
+        stage.querySelector('#ob-chk-dec').onchange = e => {
+          greeksInDecimals = e.target.checked;
+          if (greeksInDecimals) greeksInRs = false;
+          renderAnalysisTabs(computeBuilderAnalytics());
+        };
+        stage.querySelector('#ob-chk-rs').onchange = e => {
+          greeksInRs = e.target.checked;
+          if (greeksInRs) greeksInDecimals = false;
+          renderAnalysisTabs(computeBuilderAnalytics());
+        };
         return;
       }
 
@@ -1669,6 +1829,8 @@
     el('opttype').onchange = () => syncManualForm(true);
     el('qty-minus').onclick = () => { el('qty').value = Math.max(1, (+el('qty').value || 1) - 1); };
     el('qty-plus').onclick = () => { el('qty').value = Math.min(20000, (+el('qty').value || 1) + 1); };
+    el('chip-price-wrap').onclick = () => openQuoteOverrideModal('price');
+    el('chip-iv-wrap').onclick = () => openQuoteOverrideModal('iv');
 
     el('manual-form').onsubmit = e => {
       e.preventDefault();
@@ -1678,18 +1840,23 @@
       const side = +(host.querySelector('input[name="ob-side"]:checked')?.value || 1);
       const lots = Math.max(1, Math.min(20000, +el('qty').value || 1));
       if (seg === 'Futures') {
-        const px = snap.futuresByExpiry?.[exp] || snap.futures || snap.spot || 0;
+        const livePx = snap.futuresByExpiry?.[exp] || snap.futures || snap.spot || 0;
+        const px = customManualPrice !== null ? customManualPrice : livePx;
         if (!(px > 0)) { showToast('Futures quote unavailable for this expiry.', true); return; }
-        legs.push({ id: uid('leg'), expiry: exp, type: 'FUT', strike: 0, side, lots, lotSize: snap.lotSize, entry: px, current: px, exit: 0, iv: null, enabled: true, closed: false });
+        legs.push({ id: uid('leg'), expiry: exp, type: 'FUT', strike: 0, side, lots, lotSize: snap.lotSize, entry: px, current: livePx || px, exit: 0, iv: null, enabled: true, closed: false });
       } else {
         const k = +el('strike').value;
         const typ = el('opttype').value;
         const row = (snap.chainsByExpiry[exp] || []).find(r => r.strike === k);
         const sideObj = typ === 'CE' ? row?.ce : row?.pe;
-        const px = sideObj?.ltp || 0;
+        const livePx = sideObj?.ltp || 0;
+        const px = customManualPrice !== null ? customManualPrice : livePx;
+        const ivVal = customManualIv !== null ? customManualIv : (sideObj?.iv || snap.atmIv || 15);
         if (!(px > 0)) { showToast('Option LTP unavailable for ' + k + ' ' + typ + '.', true); return; }
-        legs.push({ id: uid('leg'), expiry: exp, type: typ, strike: k, side, lots, lotSize: snap.lotSize, entry: px, current: px, exit: 0, iv: sideObj?.iv || snap.atmIv || 15, enabled: true, closed: false });
+        legs.push({ id: uid('leg'), expiry: exp, type: typ, strike: k, side, lots, lotSize: snap.lotSize, entry: px, current: livePx || px, exit: 0, iv: ivVal, enabled: true, closed: false });
       }
+      customManualPrice = null; customManualIv = null;
+      syncManualForm(true, true);
       if (!payoffDate || payoffDate < snap.asOfDay) payoffDate = getEarliestActiveExpiry() || snap.asOfDay;
       renderAll();
     };
@@ -1712,36 +1879,62 @@
     };
     el('chain-tbody').onclick = e => {
       const btn = e.target.closest('[data-oc-add]');
-      if (!btn || !snap) return;
-      const typ = btn.dataset.ocAdd, k = +btn.dataset.ocK, side = +btn.dataset.ocSide;
-      const row = (snap.chainsByExpiry[chainExpiry] || []).find(r => r.strike === k);
-      const sideObj = typ === 'CE' ? row?.ce : row?.pe;
-      if (!sideObj || !(sideObj.ltp > 0)) return;
-      const lots = Math.max(1, +el('qty').value || 1);
-      legs.push({
-        id: uid('leg'), expiry: chainExpiry, type: typ, strike: k, side, lots,
-        lotSize: snap.lotSize, entry: sideObj.ltp, current: sideObj.ltp, exit: 0,
-        iv: sideObj.iv || snap.atmIv || 15, enabled: true, closed: false,
-      });
-      if (legs.length === 1) payoffDate = chainExpiry;
-      renderAll();
-      showToast(`Added ${side === 1 ? 'Buy' : 'Sell'} ${lots}x ${F.isoToOpstraExpiry(chainExpiry)} ${k}${typ} @ ₹${trimZero(sideObj.ltp, 2)}`);
+      if (btn && snap) {
+        const typ = btn.dataset.ocAdd, k = +btn.dataset.ocK, side = +btn.dataset.ocSide;
+        const row = (snap.chainsByExpiry[chainExpiry] || []).find(r => r.strike === k);
+        const sideObj = typ === 'CE' ? row?.ce : row?.pe;
+        if (!sideObj || !(sideObj.ltp > 0)) return;
+        const lots = Math.max(1, +el('qty').value || 1);
+        legs.push({
+          id: uid('leg'), expiry: chainExpiry, type: typ, strike: k, side, lots,
+          lotSize: snap.lotSize, entry: sideObj.ltp, current: sideObj.ltp, exit: 0,
+          iv: sideObj.iv || snap.atmIv || 15, enabled: true, closed: false,
+        });
+        if (legs.length === 1) payoffDate = chainExpiry;
+        renderAll();
+        showToast(`Added ${side === 1 ? 'Buy' : 'Sell'} ${lots}x ${F.isoToOpstraExpiry(chainExpiry)} ${k}${typ} @ ₹${trimZero(sideObj.ltp, 2)}`);
+        return;
+      }
+      // Direct click on CallLTP / PutLTP cell populates the manual Add Position form above (exact Opstra behavior!)
+      const fillCell = e.target.closest('[data-oc-fill]');
+      if (fillCell && snap) {
+        const typ = fillCell.dataset.ocFill, k = +fillCell.dataset.ocK;
+        el('segment').value = 'Options';
+        el('expiry').value = chainExpiry;
+        el('opttype').value = typ;
+        syncManualForm(true);
+        el('strike').value = String(k);
+        syncManualForm(true);
+        el('manual-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        showToast(`Loaded ${F.isoToOpstraExpiry(chainExpiry)} ${k} ${typ} into Add Position form.`);
+      }
     };
 
-    // Workspace Action Bar (NOTES, CLOSE STRATEGY, SAVE STRATEGY)
+    // Workspace Action Bar (NOTES, CLOSE STRATEGY with Confirmation Modal, SAVE STRATEGY)
     el('btn-notes').onclick = () => openNotesModal();
     el('btn-close-strat').onclick = () => {
       if (!activeTradeId) return;
-      for (const l of legs) {
-        if (!l.closed) { l.exit = l.current || l.entry; l.closed = true; }
-      }
-      Store.save({
-        id: activeTradeId, name: activeTradeName, symbol: snap.symbol, exchange: snap.exchange,
-        portfolio: activeTradePortfolio, lotSize: snap.lotSize, entrySpot: snap.spot, currentSpot: snap.spot,
-        spotChangePct: snap.spotChangePct, payoffDate, notes: activeTradeNotes, status: 'closed', legs,
-      });
-      renderAll();
-      showToast(`Strategy "${activeTradeName}" closed and saved.`, false, true);
+      const dom = openModal('Close Strategy', `
+        <p style="margin:0 0 16px;line-height:1.55;">Are you sure you want to close <strong>${esc(activeTradeName || 'this strategy')}</strong> at current market prices?</p>
+        <div class="ob-modal-foot">
+          <button type="button" class="ob-btn-outline" data-close-m="1">CANCEL</button>
+          <button type="button" class="ob-btn-close-strat" id="ob-confirm-close-strat">CLOSE STRATEGY</button>
+        </div>
+      `);
+      dom.querySelector('[data-close-m]').onclick = closeModal;
+      dom.querySelector('#ob-confirm-close-strat').onclick = () => {
+        for (const l of legs) {
+          if (!l.closed) { l.exit = l.current || l.entry; l.closed = true; }
+        }
+        Store.save({
+          id: activeTradeId, name: activeTradeName, symbol: snap.symbol, exchange: snap.exchange,
+          portfolio: activeTradePortfolio, lotSize: snap.lotSize, entrySpot: snap.spot, currentSpot: snap.spot,
+          spotChangePct: snap.spotChangePct, payoffDate, notes: activeTradeNotes, status: 'closed', legs,
+        });
+        closeModal();
+        renderAll();
+        showToast(`Strategy "${activeTradeName}" closed and saved.`, false, true);
+      };
     };
     el('btn-save').onclick = e => {
       e.stopPropagation();
@@ -1760,6 +1953,7 @@
       if (!b) return;
       saveCurrentToPortfolio(b.dataset.saveBucket);
     };
+    el('save-direct').onclick = () => saveCurrentToPortfolio(activeTradePortfolio || 'paper');
 
     // Positions Left Card Controls
     el('btn-reset').onclick = () => {
@@ -1792,11 +1986,7 @@
       const act = btn.dataset.legAct;
       if (act === 'edit') openEditLegModal(l);
       else if (act === 'flip') { l.side = -l.side; renderAll(); }
-      else if (act === 'exit') {
-        if (l.closed) { l.closed = false; l.exit = 0; }
-        else { l.closed = true; l.exit = l.current || l.entry; }
-        renderAll();
-      }
+      else if (act === 'exit') openExitLegModal(l);
     };
 
     // Analysis Right Card Tabs, Basis Toggle, Refresh & What-If Sliders

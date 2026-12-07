@@ -22,6 +22,7 @@ const allowed = new Set([
   'recorder/status',
   'recorder/configure',
   'underlying-candles',
+  'iv-chart',
   'portfolio/trades',
   'portfolio/save',
   'portfolio/bulk',

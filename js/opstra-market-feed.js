@@ -643,6 +643,35 @@
       }
     }
 
+    // Enrich with verified multi-year EOD OHLC & 252-day rolling IV Percentile when available
+    if (root.IWSMIvChart?.loadStaticEodCache) {
+      try {
+        const ivCache = await root.IWSMIvChart.loadStaticEodCache();
+        const symRows = ivCache?.symbols?.[sym];
+        if (Array.isArray(symRows) && symRows.length >= 20) {
+          // Compute exact 252-day IV Percentile against current ATM IV (exact Opstra definition!)
+          const trailing = symRows.slice(-252).map(r => r[5]).filter(v => Number.isFinite(v) && v > 0);
+          if (Number.isFinite(atmIv) && trailing.length >= 15) {
+            const below = trailing.filter(v => v < atmIv).length;
+            ivPercentile = Number(((below / trailing.length) * 100).toFixed(2));
+          } else {
+            for (let i = symRows.length - 1; i >= 0; i--) {
+              if (Number.isFinite(symRows[i][9])) { ivPercentile = symRows[i][9]; break; }
+            }
+          }
+          // Merge full multi-year OHLC into priceHistory for Builder's FUTURES CHART candlestick tab
+          const eodOhlc = symRows.map(r => ({
+            date: r[0], open: r[1], high: r[2], low: r[3], close: r[4], spot: r[4], futures: r[4], iv: r[5],
+          }));
+          const lastEod = eodOhlc.at(-1)?.date || '';
+          for (const p of priceHistory) {
+            if (p.date > lastEod) eodOhlc.push(p);
+          }
+          priceHistory = eodOhlc;
+        }
+      } catch {}
+    }
+
     const result = {
       symbol: sym,
       exchange: exch,

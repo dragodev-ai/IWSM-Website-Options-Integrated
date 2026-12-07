@@ -168,7 +168,7 @@
 
       let d = null, s = null, bundle = null, db = null, saveQueue = Promise.resolve();
       let generation = 0, timer = null, toastTimer = null, refreshInFlight = false;
-      let viewExpiry = '', payoffDate = '', activeTab = 'payoff', basis = 'spot', recording = false, modal = null;
+      let viewExpiry = '', payoffDate = '', activeTab = 'payoff', basis = 'spot', recording = false, recordedSimName = '', modal = null;
       let chainRows = [], symbols = ['NIFTY'], archiveDates = [], symbolDates = {}, loading = false;
       let availableExpiries = [], expirySyncKey = '', expirySwitchSeq = 0, tfSwitchSeq = 0, manualLoadSeq = 0, switchSeq = 0;
       let brokerExpiryDetails = {}, brokerAuth = { connected: false };
@@ -278,13 +278,14 @@
         };
       }
 
-      function serial() {
-        return { format: 'iwsm-paper-v1', name: s.symbol + ' · ' + formatOpstraClock(s.cursor), dataset: M.exportDataset(d), bundle, session: s, savedAt: Date.now() };
+      function serial(customName = '') {
+        const label = String(customName || recordedSimName || '').trim() || (s.symbol + ' · ' + formatOpstraClock(s.cursor));
+        return { format: 'iwsm-paper-v1', name: label, dataset: M.exportDataset(d), bundle, session: s, savedAt: Date.now() };
       }
 
-      function persist() {
+      function persist(customName = '') {
         if (!s || !db) return Promise.resolve();
-        const raw = serial();
+        const raw = serial(customName);
         saveQueue = saveQueue.catch(() => {}).then(() => db.save(raw));
         saveQueue.catch(e => msg(e.message));
         return saveQueue;
@@ -1238,8 +1239,8 @@
           box.innerHTML =
             table(['Position', 'IV', 'Delta', 'Theta', 'Gamma', 'Vega'], rows, 'opstra-analysis-table opstra-greeks-table') +
             '<div class="opstra-greeks-checks">' +
-            '<label class="opstra-check-item"><input type="checkbox" id="opstra-greeks-decimals" ' + (greeksInDecimals ? 'checked' : '') + '> <span>Greeks in Decimals</span></label>' +
-            '<label class="opstra-check-item"><input type="checkbox" id="opstra-greeks-rs" ' + (greeksInRs ? 'checked' : '') + '> <span>Greeks in Rs</span></label>' +
+            '<label class="opstra-check-item' + (greeksInRs ? ' is-disabled' : '') + '"><input type="checkbox" id="opstra-greeks-decimals" ' + (greeksInDecimals ? 'checked' : '') + (greeksInRs ? ' disabled' : '') + '> <span>Greeks in Decimals</span></label>' +
+            '<label class="opstra-check-item' + (greeksInDecimals ? ' is-disabled' : '') + '"><input type="checkbox" id="opstra-greeks-rs" ' + (greeksInRs ? 'checked' : '') + (greeksInDecimals ? ' disabled' : '') + '> <span>Greeks in Rs</span></label>' +
             '</div>';
           const decChk = box.querySelector('#opstra-greeks-decimals'), rsChk = box.querySelector('#opstra-greeks-rs');
           if (decChk) decChk.onchange = () => { greeksInDecimals = decChk.checked; if (greeksInDecimals) greeksInRs = false; renderChart(a, v); };
@@ -1528,6 +1529,19 @@
         );
       }
 
+      const SIM_REF_NAMES = {
+        'Iron Condor (Credit)': 'Short Iron Condor',
+        'Iron Condor (Debit)': 'Long Iron Condor',
+        'Iron Butterfly (Credit)': 'Short Iron Fly',
+        'Iron Butterfly (Debit)': 'Long Iron Fly',
+      };
+      const SIM_ORDER = {
+        Bullish: ['Long Call', 'Short Put', 'Bull Call Spread', 'Bull Put Spread', 'Call Ratio Back Spread', 'Long Synthetic', 'Range Forward', 'Bullish Butterfly', 'Bullish Condor'],
+        Bearish: ['Long Put', 'Short Call', 'Bear Call Spread', 'Bear Put Spread', 'Put Ratio Back Spread', 'Short Synthetic', 'Risk Reversal', 'Bearish Butterfly', 'Bearish Condor'],
+        Neutral: ['Long Straddle', 'Short Straddle', 'Long Strangle', 'Short Strangle', 'Jade Lizard', 'Reverse Jade Lizard', 'Call Ratio Spread', 'Put Ratio Spread', 'Batman strategy', 'Long Iron Fly', 'Short Iron Fly', 'Long Iron Condor', 'Short Iron Condor', 'Call Butterfly', 'Put Butterfly'],
+      };
+      const simTplDisplayName = t => SIM_REF_NAMES[t.name] || t.name;
+
       function renderStrategiesPanel() {
         const panel = el('strategies-panel');
         const cards = el('strat-cards');
@@ -1540,13 +1554,18 @@
           btn.classList.toggle('active', active);
           btn.setAttribute('aria-selected', String(active));
         });
-        const list = E.templates.map((t, idx) => ({ t, idx })).filter(({ t }) => t.outlook === stratOutlook);
-        cards.innerHTML = list.map(({ t, idx }) =>
-          '<button type="button" class="opstra-strat-card" data-tpl-idx="' + idx + '" title="Deploy ' + esc(t.name) + ' on ' + esc(isoToOpstraExpiry(viewExpiry)) + '">' +
-          buildStrategyCardSvg(t) +
-          '<span class="opstra-strat-name">' + esc(t.name) + '</span>' +
-          '</button>'
-        ).join('');
+        const order = SIM_ORDER[stratOutlook] || SIM_ORDER.Bullish;
+        cards.innerHTML = order.map(name => {
+          const idx = E.templates.findIndex(t => simTplDisplayName(t) === name);
+          if (idx < 0) return '';
+          const t = E.templates[idx];
+          return (
+            '<button type="button" class="opstra-strat-card" data-tpl-idx="' + idx + '" title="Deploy ' + esc(name) + ' on ' + esc(isoToOpstraExpiry(viewExpiry)) + '">' +
+            buildStrategyCardSvg(t) +
+            '<span class="opstra-strat-name">' + esc(name) + '</span>' +
+            '</button>'
+          );
+        }).join('');
       }
 
       const catalogue = root.IWSMSimulatorCatalogue;
@@ -1857,9 +1876,10 @@
         pause();
         const myExpSeq = ++expirySwitchSeq;
         const alreadyOnDay = (d.byFrame.get(s.symbol + '|' + s.cursor) || []).some(q => q.expiry === targetIso && q.type !== 'FUT');
+        const hasOpenPos = P.valuation(d, s).positions.some(p => !p.closed);
         if (alreadyOnDay) {
           viewExpiry = targetIso;
-          payoffDate = targetIso;
+          if (!hasOpenPos && !payoffDate) payoffDate = targetIso;
           chainPage = 1;
           host.dataset.centeredChainKey = '';
           render();
@@ -1868,7 +1888,7 @@
         const anyFrameInLoaded = P.frames(d, s).find(t => (d.byFrame.get(s.symbol + '|' + t) || []).some(q => q.expiry === targetIso && q.type !== 'FUT'));
         if (anyFrameInLoaded) {
           viewExpiry = targetIso;
-          payoffDate = targetIso;
+          if (!hasOpenPos && !payoffDate) payoffDate = targetIso;
           chainPage = 1;
           host.dataset.centeredChainKey = '';
           change(P.advance(d, s, anyFrameInLoaded));
@@ -2036,22 +2056,23 @@
             const lots = p.closed ? p.lots : p.remainingLots;
             const pnlVal = p.closed ? p.realized : p.pnl;
             const pnlCls = (pnlVal ?? 0) > 0.005 ? 'opstra-val-gain' : (pnlVal ?? 0) < -0.005 ? 'opstra-val-loss' : '';
-            const label = (p.side === 1 ? '+' : '-') + lots + 'x ' + isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUT' : p.strike + p.type);
-            const activeDotCls = p.enabled !== false ? 'opstra-dot-toggle is-on' : 'opstra-dot-toggle';
+            const sideChip = '<span class="opstra-leg-badge ' + (p.side === 1 ? 'is-buy' : 'is-sell') + '">' + (p.side === 1 ? 'B' : 'S') + '</span>';
+            const label = lots + 'x ' + isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUTURES' : p.strike + p.type);
+            const dotCls = p.closed ? 'opstra-dot-toggle is-closed' : (p.enabled !== false ? 'opstra-dot-toggle is-on' : 'opstra-dot-toggle');
+            const dotTitle = p.closed ? 'Position Closed' : (p.enabled !== false ? 'Position Open (click to exclude)' : 'Excluded (click to include)');
             return (
               '<div class="opstra-position-row' + (p.enabled === false ? ' is-excluded' : '') + (p.closed ? ' is-closed' : '') + '">' +
               '<div class="opstra-pos-text">' +
+              sideChip +
               '<span class="opstra-pos-name">' + esc(label) + '</span>' +
               ' - ₹ ' + trimZero(p.entry, 2) + ' ' +
               '<span class="opstra-pos-pnl ' + pnlCls + '">(' + trimZero(pnlVal ?? 0, 0) + ')</span>' +
               '</div>' +
               '<div class="opstra-pos-actions">' +
-              (!p.closed
-                ? '<button type="button" class="' + activeDotCls + '" data-position="' + i + '" data-act="toggle" title="' + (p.enabled !== false ? 'Position Open (click to exclude)' : 'Excluded (click to include)') + '" aria-label="Toggle ' + esc(label) + '">●</button>' +
-                  '<button type="button" class="opstra-act-icon opstra-act-edit" data-position="' + i + '" data-act="edit" title="Edit Position" aria-label="Edit ' + esc(label) + '">' + ICON_EDIT + '</button>' +
-                  '<button type="button" class="opstra-act-icon opstra-act-flip" data-position="' + i + '" data-act="reverse" title="Flip Position" aria-label="Flip ' + esc(label) + '">' + ICON_FLIP + '</button>' +
-                  '<button type="button" class="opstra-act-icon opstra-act-exit" data-position="' + i + '" data-act="risk" title="Exit Position" aria-label="Exit ' + esc(label) + '">' + ICON_EXIT + '</button>'
-                : '<span class="opstra-closed-pill">CLOSED</span>') +
+              '<button type="button" class="' + dotCls + '" data-position="' + i + '" data-act="toggle" title="' + dotTitle + '" aria-label="Status ' + esc(label) + '"' + (p.closed ? ' disabled' : '') + '>●</button>' +
+              '<button type="button" class="opstra-act-icon opstra-act-edit" data-position="' + i + '" data-act="edit" title="Edit Position" aria-label="Edit ' + esc(label) + '"' + (p.closed ? ' disabled' : '') + '>' + ICON_EDIT + '</button>' +
+              '<button type="button" class="opstra-act-icon opstra-act-flip" data-position="' + i + '" data-act="reverse" title="Flip Position" aria-label="Flip ' + esc(label) + '"' + (p.closed ? ' disabled' : '') + '>' + ICON_FLIP + '</button>' +
+              '<button type="button" class="opstra-act-icon opstra-act-exit" data-position="' + i + '" data-act="risk" title="Exit Position" aria-label="Exit ' + esc(label) + '"' + (p.closed ? ' disabled' : '') + '>' + ICON_EXIT + '</button>' +
               '<button type="button" class="opstra-act-icon opstra-act-del" data-position="' + i + '" data-act="remove" title="Delete Position" aria-label="Delete ' + esc(label) + '">' + ICON_TRASH + '</button>' +
               '</div>' +
               '</div>'
@@ -2206,6 +2227,8 @@
         });
         const last = P.valuation(d, next).orders.at(-1);
         if (last.status === 'rejected') { change(next); throw Error(last.reason); }
+        // Exact Opstra behavior: adding a position aligns Pay-off Date to that position's expiry date!
+        if (q.expiry) payoffDate = q.expiry;
         change(next);
       }
 
@@ -2285,6 +2308,7 @@
             '<button type="button" data-lots="1" aria-label="Increase lots">+</button>' +
             '</div></div>' +
             '<label class="opstra-underline-field"><input name="entryPrice" type="number" min="0" step="0.05" value="' + p.entry + '" required><span>Modify Entry Price</span></label>' +
+            '<label class="opstra-underline-field"><input name="exitPrice" type="number" min="0" step="0.05" value="" placeholder="Leave empty to stay open"><span>Enter Exit Price</span></label>' +
             '<div class="opstra-edit-foot">' +
             '<button type="submit">MODIFY POSITION</button>' +
             '<button type="button" class="opstra-btn-close-red" data-close-modal="1">CLOSE</button>' +
@@ -2314,14 +2338,19 @@
           e.preventDefault();
           editAtCursor();
           const [tp, st] = f.elements.contract.value.split('|');
-          change(P.modify(d, s, p.id, {
+          let nextState = P.modify(d, s, p.id, {
             side,
             type: tp,
             expiry: p.expiry,
             strike: tp === 'FUT' ? 0 : +st,
             lots: +f.elements.lots.value,
             entryPrice: +f.elements.entryPrice.value,
-          }));
+          });
+          const rawExit = String(f.elements.exitPrice?.value ?? '').trim();
+          if (rawExit !== '' && Number.isFinite(Number(rawExit)) && Number(rawExit) >= 0) {
+            nextState = P.exit(d, nextState, p.id, +f.elements.lots.value, Number(rawExit));
+          }
+          change(nextState);
           close();
         });
       }
@@ -2400,76 +2429,31 @@
       }
 
       function renderIvAnalyticsModal() {
-        const spot = d.spots.get(s.symbol + '|' + s.cursor);
-        const fut = currentFuture();
-        const refPrice = Number.isFinite(spot) && spot > 0 ? spot : fut?.close;
-        const useFut = !(Number.isFinite(spot) && spot > 0) && Number.isFinite(fut?.close);
-        const opts = chainRows.filter(q => q.type === 'CE');
-        if (!opts.length || !Number.isFinite(refPrice)) { msg('No option quotes available for IV chart.'); return; }
-        const atmCall = [...opts].sort((a, b) => Math.abs(a.strike - refPrice) - Math.abs(b.strike - refPrice))[0];
-        const histPoints = P.frames(d, s).filter(t => t <= s.cursor).map(t => {
-          const sp = d.spots.get(s.symbol + '|' + t) ?? (d.byFrame.get(s.symbol + '|' + t) || []).find(x => x.type === 'FUT')?.close ?? null;
-          const row = d.records.get([s.symbol, t, atmCall.expiry, 'CE', atmCall.strike].join('|'));
-          const days = Math.max(0, (Date.parse(atmCall.expiry + 'T15:30:00+05:30') - M.instant(t)) / 86400000);
-          const rate = (d.metadata.rate ?? s.settings.rate) / 100;
-          const div = useFut ? rate : (d.metadata.dividend ?? s.settings.dividend) / 100;
-          let ivPct = null;
-          if (row && Number.isFinite(row.iv)) ivPct = row.iv;
-          else if (row && Number.isFinite(sp) && sp > 0 && row.close > 0) {
-            const solved = Q.impliedVolatility('CE', sp, atmCall.strike, days, row.close, rate, div);
-            if (solved !== null) ivPct = solved * 100;
-          }
-          return { t, spot: sp, iv: ivPct };
-        }).filter(x => Number.isFinite(x.spot) || Number.isFinite(x.iv));
-
-        const validIv = histPoints.map(p => p.iv).filter(Number.isFinite);
-        const validSp = histPoints.map(p => p.spot).filter(Number.isFinite);
-        let chartHtml = '<p class="opstra-empty">Insufficient IV observations in this window.</p>';
-        if (validIv.length || validSp.length) {
-          const W = 680, H = 250, L = 58, R = 58, T = 22, B = 36, pw = W - L - R, ph = H - T - B;
-          const spMin = Math.min(...(validSp.length ? validSp : [0])), spMax = Math.max(...(validSp.length ? validSp : [1]));
-          const ivMin = Math.max(0, Math.min(...(validIv.length ? validIv : [10])) - 1), ivMax = Math.max(...(validIv.length ? validIv : [20])) + 1;
-          const x = i => L + (histPoints.length <= 1 ? pw / 2 : (i / (histPoints.length - 1)) * pw);
-          const ySp = v => T + (1 - (v - spMin) / (spMax - spMin || 1)) * ph;
-          const yIv = v => T + (1 - (v - ivMin) / (ivMax - ivMin || 1)) * ph;
-          const linePath = (fn, key) => {
-            let open = false;
-            return histPoints.map((p, i) => {
-              if (!Number.isFinite(p[key])) { open = false; return ''; }
-              const cmd = (open ? 'L' : 'M') + x(i).toFixed(1) + ',' + fn(p[key]).toFixed(1);
-              open = true;
-              return cmd;
-            }).join(' ');
-          };
-          chartHtml =
-            '<div class="opstra-iv-legend"><span style="color:var(--accent)">━ Underlying</span><span style="color:var(--gain)">━ ATM IV %</span></div>' +
-            '<svg viewBox="0 0 ' + W + ' ' + H + '" class="opstra-iv-svg">' +
-            [0, 0.25, 0.5, 0.75, 1].map(f => {
-              const py = T + f * ph;
-              return (
-                '<line x1="' + L + '" y1="' + py + '" x2="' + (W - R) + '" y2="' + py + '" stroke="var(--border)" stroke-opacity="0.5"/>' +
-                '<text x="' + (L - 6) + '" y="' + (py + 4) + '" text-anchor="end" fill="var(--accent)" font-size="10">' + numFixed(spMax - f * (spMax - spMin), 0) + '</text>' +
-                '<text x="' + (W - R + 6) + '" y="' + (py + 4) + '" text-anchor="start" fill="var(--gain)" font-size="10">' + numFixed(ivMax - f * (ivMax - ivMin), 1) + '%</text>'
-              );
-            }).join('') +
-            '<path d="' + linePath(ySp, 'spot') + '" fill="none" stroke="var(--accent)" stroke-width="2"/>' +
-            '<path d="' + linePath(yIv, 'iv') + '" fill="none" stroke="var(--gain)" stroke-width="2.2"/>' +
-            '<text x="' + L + '" y="' + (H - 10) + '" fill="var(--muted)" font-size="10">' + esc(histPoints[0]?.t || '') + '</text>' +
-            '<text x="' + (W - R) + '" y="' + (H - 10) + '" text-anchor="end" fill="var(--muted)" font-size="10">' + esc(histPoints.at(-1)?.t || '') + '</text>' +
-            '</svg>';
+        const sym = s?.symbol || 'NIFTY';
+        if (root.IWSMIvChart?.open) {
+          root.IWSMIvChart.open(sym, 'options-simulator');
+        } else {
+          root.location.hash = '#iv-chart/' + encodeURIComponent(sym);
         }
-        dialog(s.symbol + ' IV Chart', chartHtml, true);
       }
 
       function newSimulation(preferred) {
-        // Exact Opstra behavior: if positions are currently open, clear them cleanly to start fresh!
-        if (s && d && P.valuation(d, s).positions.length > 0 && !preferred) {
+        // Exact Opstra behavior: + NEW SIMULATION resets simulation immediately (clears positions, resets timestamp & recording state).
+        if (s && d && !preferred) {
           pause();
-          persist();
-          const prevCursor = s.cursor;
-          let fresh = P.create(d, { symbol: s.symbol, start: s.start, end: s.end, ...s.settings });
-          if (prevCursor && P.frames(d, fresh).includes(prevCursor) && fresh.cursor !== prevCursor) fresh = P.advance(d, fresh, prevCursor);
+          if (P.valuation(d, s).positions.length > 0) persist();
+          recording = false;
+          recordedSimName = '';
+          if (el('btn-record')) {
+            el('btn-record').classList.remove('recording');
+            el('btn-record').innerHTML = '<span class="opstra-dot-red">●</span> RECORD SIMULATION';
+            el('btn-record').setAttribute('aria-pressed', 'false');
+          }
+          const fresh = P.create(d, { symbol: s.symbol, start: s.start, end: s.end, ...s.settings });
+          payoffDate = viewExpiry || '';
+          host.dataset.centeredChainKey = '';
           change(fresh);
+          msg('Started new simulation for ' + s.symbol + ' at ' + formatOpstraClock(fresh.cursor) + '.');
           return;
         }
         manualLoadSeq++;
@@ -2695,13 +2679,21 @@
         });
       });
 
-      el('btn-liquidity').onclick = () =>
-        dialog(
-          'Liquidity & Simulation Guidelines',
-          '<p><strong>Paper Simulation Only:</strong> All trades execute strictly inside IWSM\'s isolated paper ledger. No real broker orders are ever placed.</p>' +
-            '<p><strong>Data Accuracy:</strong> Quotes originate from verified NSE/BSE exchange feeds and historical archives. Zero-volume bars block fills, and missing prices are shown as <code>-</code> rather than fabricated.</p>' +
-            '<p><strong>Greeks &amp; Payoff:</strong> Implied Volatility and Option Greeks are calculated analytically via Black-Scholes (Spot basis) and Black-76 (Futures basis) with ACT/365 day count.</p>'
+      el('btn-liquidity').onclick = () => {
+        const dom = dialog(
+          'Liquidity Guidelines',
+          '<ul style="margin:0 0 12px;padding-left:18px;line-height:1.65;">' +
+            '<li><strong>Nifty Monthly Options:</strong> Liquid up to 60 DTE (Days to Expiry) and well-suited for Calendar Spreads.</li>' +
+            '<li><strong>Nifty Weekly Options:</strong> Weekly contracts began from Feb 14, 2019 expiry; generally liquid up to 14 DTE (early Feb 2019 weeklies had liquidity only within 4–5 DTE).</li>' +
+            '<li><strong>Bank Nifty Monthly Options:</strong> Irregular liquidity beyond 30 DTE; avoid long-dated monthly calendar spreads.</li>' +
+            '<li><strong>Bank Nifty Weekly Options:</strong> Liquid up to ~14 DTE; can be paired with near monthlies or weeklies for calendars.</li>' +
+            '<li><strong>Stock Options:</strong> Moderately liquid compared to Index options; multi-expiry calendar spreads are generally illiquid in stock options.</li>' +
+            '</ul>' +
+            '<p style="font-size:0.82rem;color:var(--op-muted);margin:0 0 14px;"><strong>Paper Simulation Only:</strong> All executions occur strictly inside IWSM\'s isolated paper ledger on verified NSE/BSE quotes (zero-volume bars block fills; no live broker orders are ever placed).</p>' +
+            '<div style="display:flex;justify-content:flex-end;"><button type="button" class="opstra-btn-navy" data-close-modal="1">CLOSE</button></div>'
         );
+        dom.querySelector('[data-close-modal]')?.addEventListener('click', close);
+      };
 
       // Searchable Combobox
       const symInput = el('symbol-search'), symCaret = el('symbol-caret'), symDrop = el('search-matches');
@@ -2810,14 +2802,50 @@
         if (activeCalendar && !el('start-date-wrap')?.contains(e.target) && !el('payoff-date-wrap')?.contains(e.target)) closeCalendars();
       });
 
-      // Expiry & Record
+      // Expiry & Record (Opstra Parity: requires active position -> prompts Simulation Name)
       el('expiry-select').onchange = guard(async () => { pause(); await switchExpiry(el('expiry-select').value); });
       el('btn-record').onclick = guard(async () => {
-        recording = !recording;
-        await persist();
-        el('btn-record').classList.toggle('recording', recording);
-        el('btn-record').innerHTML = recording ? '<span class="opstra-dot-red">■</span> STOP RECORDING' : '<span class="opstra-dot-red">●</span> RECORD SIMULATION';
-        el('btn-record').setAttribute('aria-pressed', String(recording));
+        if (!s || !d) return;
+        const posCount = P.valuation(d, s).positions.length;
+        if (recording) {
+          recording = false;
+          await persist(recordedSimName);
+          el('btn-record').classList.remove('recording');
+          el('btn-record').innerHTML = '<span class="opstra-dot-red">●</span> RECORD SIMULATION';
+          el('btn-record').setAttribute('aria-pressed', 'false');
+          msg('Saved recorded simulation "' + (recordedSimName || s.symbol) + '".');
+          recordedSimName = '';
+          return;
+        }
+        if (posCount === 0) {
+          msg('Add at least one position before recording a simulation.');
+          return;
+        }
+        const defaultName = s.symbol + ' ' + formatOpstraClock(s.cursor);
+        const dom = dialog(
+          'Record Simulation',
+          '<form class="opstra-edit-form">' +
+            '<label class="opstra-underline-field"><input name="simName" type="text" maxlength="80" value="' + esc(defaultName) + '" required autofocus><span>Simulation Name *</span></label>' +
+            '<div class="opstra-edit-foot" style="justify-content:flex-end;gap:10px;">' +
+            '<button type="button" class="opstra-btn-close-red" data-close-modal="1">CANCEL</button>' +
+            '<button type="submit">OK</button>' +
+            '</div>' +
+            '</form>'
+        );
+        const f = dom.querySelector('form');
+        f.querySelector('[data-close-modal]')?.addEventListener('click', close);
+        f.onsubmit = guard(async e => {
+          e.preventDefault();
+          const chosenName = String(f.elements.simName.value || '').trim() || defaultName;
+          recordedSimName = chosenName;
+          recording = true;
+          el('btn-record').classList.add('recording');
+          el('btn-record').innerHTML = '<span class="opstra-dot-red">■</span> STOP RECORDING';
+          el('btn-record').setAttribute('aria-pressed', 'true');
+          close();
+          msg('Recording simulation "' + recordedSimName + '" — view anytime under SIMULATIONS.');
+          await persist(recordedSimName);
+        });
       });
 
       // 13 Playback Controls
@@ -2860,7 +2888,9 @@
         if (!card) return;
         const tplIdx = +card.dataset.tplIdx;
         editAtCursor();
-        change(root.IWSMPaperTemplates.apply(d, s, { index: tplIdx, lots: Math.max(1, +el('chain-lots').value || 1), expiry: viewExpiry }));
+        const nextS = root.IWSMPaperTemplates.apply(d, s, { index: tplIdx, lots: Math.max(1, +el('chain-lots').value || 1), expiry: viewExpiry });
+        if (viewExpiry) payoffDate = viewExpiry;
+        change(nextS);
         stratPanelOpen = false;
         renderStrategiesPanel();
       });
@@ -2913,13 +2943,21 @@
       el('basis-toggle').onchange = () => { basis = el('basis-toggle').checked ? 'future' : 'spot'; render(); };
       el('btn-refresh').onclick = guard(() => refreshPayoffAndQuotes());
 
-      // Option Chain & Pagination
+      // Option Chain & Pagination (Futures BUY/SELL adds immediately with stepper lots, exact Opstra parity!)
       el('chain-body').onclick = guard(e => {
         const b = e.target.closest('[data-quote]');
         if (!b || b.disabled) return;
         ticket(chainRows[+b.dataset.quote], 1);
       });
-      for (const [id, side] of [['btn-fut-buy', 1], ['btn-fut-sell', -1]]) el(id).onclick = guard(() => ticket(currentFuture(), side));
+      for (const [id, side] of [['btn-fut-buy', 1], ['btn-fut-sell', -1]]) {
+        el(id).onclick = guard(() => {
+          const fut = currentFuture();
+          if (!fut) throw Error('Futures contract unavailable at this timestamp.');
+          const lots = Math.max(1, Math.min(1000, +el('chain-lots').value || 1));
+          addLegOrder(fut, side, lots);
+          msg(`Added ${side === 1 ? 'Buy' : 'Sell'} ${lots}x ${isoToOpstraExpiry(fut.expiry)} FUTURES @ ₹${trimZero(fut.close, 2)}`);
+        });
+      }
       for (const [id, dir] of [['lot-minus', -1], ['lot-plus', 1]]) el(id).onclick = () => { el('chain-lots').value = Math.max(1, Math.min(1000, (+el('chain-lots').value || 1) + dir)); };
       el('chain-page-size').onchange = e => { chainPageSize = e.target.value; chainPage = 1; render(); };
       el('chain-prev').onclick = () => { if (chainPage > 1) { chainPage--; render(); } };

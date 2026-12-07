@@ -153,11 +153,14 @@
               <button type="button" class="op-modal-x" id="op-notes-close" aria-label="Close">×</button>
             </div>
             <div class="op-notes-toolbar" role="toolbar" aria-label="Formatting">
+              <button type="button" data-op-cmd="formatBlock" data-op-val="H2">H2</button>
+              <button type="button" data-op-cmd="formatBlock" data-op-val="H3">H3</button>
               <button type="button" data-op-cmd="bold"><b>B</b></button>
               <button type="button" data-op-cmd="italic"><i>I</i></button>
               <button type="button" data-op-cmd="underline"><u>U</u></button>
               <button type="button" data-op-cmd="insertOrderedList">1.</button>
               <button type="button" data-op-cmd="insertUnorderedList">•</button>
+              <button type="button" data-op-cmd="insertHorizontalRule">—</button>
               <button type="button" data-op-cmd="removeFormat">Tx</button>
             </div>
             <div class="op-modal-body">
@@ -359,7 +362,7 @@
 
       const visible = getVisibleTrades();
       const allSelected = visible.length > 0 && visible.every(t => selectedIds.has(t.id));
-      el('btn-select-all').textContent = allSelected ? 'DESELECT ALL' : 'SELECT ALL';
+      el('btn-select-all').textContent = allSelected ? 'UNSELECT ALL' : 'SELECT ALL';
 
       let totPnl = 0, totDelta = 0, totTheta = 0, totGamma = 0, totVega = 0;
 
@@ -616,14 +619,21 @@
     }
 
     // === Event Listeners ===
+    function syncGreeksChecks() {
+      const dEl = el('greeks-dec'), rEl = el('greeks-rs');
+      if (dEl) { dEl.checked = greeksInDecimals; dEl.disabled = greeksInRs; dEl.closest('label')?.classList.toggle('is-disabled', greeksInRs); }
+      if (rEl) { rEl.checked = greeksInRs; rEl.disabled = greeksInDecimals; rEl.closest('label')?.classList.toggle('is-disabled', greeksInDecimals); }
+    }
     el('greeks-dec').onchange = e => {
       greeksInDecimals = e.target.checked;
-      if (greeksInDecimals) { greeksInRs = false; el('greeks-rs').checked = false; }
+      if (greeksInDecimals) greeksInRs = false;
+      syncGreeksChecks();
       render();
     };
     el('greeks-rs').onchange = e => {
       greeksInRs = e.target.checked;
-      if (greeksInRs) { greeksInDecimals = false; el('greeks-dec').checked = false; }
+      if (greeksInRs) greeksInDecimals = false;
+      syncGreeksChecks();
       render();
     };
 
@@ -850,7 +860,7 @@
     host.querySelectorAll('[data-op-cmd]').forEach(btn => {
       btn.onclick = () => {
         el('notes-editor').focus();
-        try { document.execCommand(btn.dataset.opCmd, false, null); } catch {}
+        try { document.execCommand(btn.dataset.opCmd, false, btn.dataset.opVal || null); } catch {}
       };
     });
     el('notes-close').onclick = closeNotesModal;

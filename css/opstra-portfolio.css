@@ -239,9 +239,19 @@ html[data-theme="dark"] .op-tab-real {
   color: var(--op-real);
 }
 .op-tab-real.active {
-  background: var(--op-real);
+  background: #d97706;
+  border-color: #d97706;
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.28);
+  box-shadow: 0 3px 10px rgba(217, 119, 6, 0.3);
+}
+html[data-theme="dark"] .op-tab-real.active {
+  background: #b45309;
+  border-color: #f59e0b;
+  color: #ffffff;
+}
+.op-check-label.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .op-tab-paper {

@@ -492,8 +492,8 @@
 
             <div class="hm-dialog-actions">
               <button type="button" class="primary" id="hm-dlg-open-sim">Open in Options Simulator</button>
-              <button type="button" id="hm-dlg-open-backtest">Backtest Historical Strategy</button>
-              <button type="button" id="hm-dlg-open-builder">Load Spot in Strategy Builder</button>
+              <button type="button" id="hm-dlg-open-builder">Open in Strategy Builder</button>
+              <button type="button" id="hm-dlg-open-iv">Open IV Chart</button>
               <button type="button" id="hm-dlg-watch">☆ Add to Watchlist</button>
             </div>
           </div>
@@ -1521,50 +1521,18 @@
           }, 120);
         };
 
-        el('dlg-open-backtest').onclick = () => {
+        el('dlg-open-iv').onclick = () => {
           dlg.close();
-          root.location.hash = '#historical-lab';
-          setTimeout(() => {
-            const archSym = document.getElementById('archive-symbol');
-            const archForm = document.getElementById('archive-window-form');
-            const histLab = document.getElementById('historical-lab');
-            if (histLab) histLab.scrollIntoView({ block: 'start', behavior: 'smooth' });
-            if (archSym && [...archSym.options].some(o => o.value === s.symbol)) {
-              archSym.value = s.symbol;
-              archSym.dispatchEvent(new Event('change', { bubbles: true }));
-              const recSel = document.getElementById('archive-recorded-date');
-              if (recSel && recSel.options.length > 1) {
-                const startIdx = Math.max(0, recSel.options.length - 5);
-                recSel.value = recSel.options[startIdx].value;
-                recSel.dispatchEvent(new Event('change', { bubbles: true }));
-              }
-              if (archForm) archForm.requestSubmit?.();
-            } else {
-              // Fallback to Theoretical Model Replay for cash-only equities not in F&O
-              const symInput = document.getElementById('symbol');
-              const spotInput = document.getElementById('spot');
-              const mktForm = document.getElementById('market-form');
-              if (symInput) symInput.value = s.symbol;
-              if (spotInput && s.price) spotInput.value = String(Math.round(s.price * 100) / 100);
-              if (mktForm) mktForm.requestSubmit?.();
-              const histMode = document.getElementById('history-mode');
-              if (histMode) {
-                histMode.value = 'model';
-                histMode.dispatchEvent(new Event('change', { bubbles: true }));
-              }
-            }
-          }, 120);
+          if (root.IWSMIvChart?.open) root.IWSMIvChart.open(s.symbol, 'market-heatmap');
+          else root.location.hash = '#iv-chart/' + encodeURIComponent(s.symbol);
         };
 
         el('dlg-open-builder').onclick = () => {
           dlg.close();
           root.location.hash = '#builder-start';
-          const symInput = document.getElementById('symbol');
-          const spotInput = document.getElementById('spot');
-          const mktForm = document.getElementById('market-form');
-          if (symInput) symInput.value = s.symbol;
-          if (spotInput && s.price) spotInput.value = String(Math.round(s.price * 100) / 100);
-          if (mktForm) mktForm.requestSubmit?.();
+          if (root.IWSMOpstraBuilder?.switchSymbol) {
+            root.IWSMOpstraBuilder.switchSymbol(s.symbol, 'nse_fo', false);
+          }
         };
 
         // Render 1D Intraday ECharts line chart
