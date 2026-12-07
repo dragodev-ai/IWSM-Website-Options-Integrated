@@ -2232,6 +2232,12 @@ html[data-theme="dark"] #options-simulator .opstra-side-seg [data-side="-1"].sel
   }
 }
 
+@media (max-width: 960px) {
+  #options-simulator .opstra-quick-tab {
+    display: none !important;
+  }
+}
+
 @media (max-width: 640px) {
   #options-simulator {
     padding: 12px 10px 20px;
@@ -2244,8 +2250,16 @@ html[data-theme="dark"] #options-simulator .opstra-side-seg [data-side="-1"].sel
     width: 100%;
   }
   #options-simulator .opstra-playback-group {
-    overflow-x: auto;
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
     max-width: 100%;
+    gap: 5px !important;
+  }
+  #options-simulator .opstra-playback-group button {
+    font-size: 11px !important;
+    padding: 7px 8px !important;
+    min-width: unset !important;
+    min-height: 36px !important;
   }
   #options-simulator .opstra-fields {
     grid-template-columns: 1fr;

@@ -2157,8 +2157,9 @@
 
         const chainContextKey = (s.symbol || '') + '|' + (viewExpiry || '') + '|' + chainPageSize + '|' + chainPage;
         if (host.dataset.centeredChainKey !== chainContextKey) {
-          host.dataset.centeredChainKey = chainContextKey;
-          centerAtmRowInScroll(false);
+          if (centerAtmRowInScroll(false)) {
+            host.dataset.centeredChainKey = chainContextKey;
+          }
         }
 
         renderDrawer(allStrikes, spot, future, atmInfo.atmStrike, refForChain, useFutForChain, Math.max(1, maxCallOi), Math.max(1, maxPutOi));
@@ -2167,13 +2168,24 @@
       function centerAtmRowInScroll(smooth = false) {
         const scroller = el('chain-scroll');
         const atmRow = scroller && scroller.querySelector('.opstra-row-atm');
-        if (!scroller || !atmRow || scroller.scrollHeight <= scroller.clientHeight) return;
+        if (!scroller || !atmRow || scroller.clientHeight < 60 || scroller.scrollHeight <= scroller.clientHeight) return false;
         const headH = scroller.querySelector('thead')?.offsetHeight || 40;
         const visibleBodyH = Math.max(80, scroller.clientHeight - headH);
         const targetTop = Math.max(0, atmRow.offsetTop - headH - visibleBodyH / 2 + atmRow.offsetHeight / 2);
         if (smooth && typeof scroller.scrollTo === 'function') scroller.scrollTo({ top: targetTop, behavior: 'smooth' });
         else scroller.scrollTop = targetTop;
+        return true;
       }
+
+      window.addEventListener('hashchange', () => {
+        if (location.hash === '#options-simulator') {
+          requestAnimationFrame(() => {
+            if (centerAtmRowInScroll(false)) {
+              host.dataset.centeredChainKey = (s.symbol || '') + '|' + (s.viewExpiry || s.expiry || '') + '|' + chainPageSize + '|' + chainPage;
+            }
+          });
+        }
+      });
 
       function editAtCursor() {
         if (s.cursor < s.frontier) s = P.branch(d, s);

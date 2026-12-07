@@ -1023,7 +1023,7 @@
         const strikes = rows.map(r => r.strike);
         const strikeSel = el('strike');
         const prevK = +strikeSel.value;
-        const atm = pickNearestStrike(strikes, snap.futures || snap.spot || 0);
+        const atm = pickNearestStrike(strikes, snap.spot || snap.futures || 0);
         strikeSel.innerHTML = strikes.map(k => `<option value="${k}">${k}</option>`).join('');
         const activeK = preserveStrike && strikes.includes(prevK) ? prevK : atm;
         if (activeK) strikeSel.value = String(activeK);
@@ -1032,7 +1032,7 @@
         const hit = rows.find(r => r.strike === activeK);
         const sideObj = optType === 'CE' ? hit?.ce : hit?.pe;
         el('chip-price').textContent = sideObj && sideObj.ltp > 0 ? trimZero(sideObj.ltp, 2) : '—';
-        el('chip-iv').textContent = sideObj && Number.isFinite(sideObj.iv) ? trimZero(sideObj.iv, 2) : '—';
+        el('chip-iv').textContent = sideObj && Number.isFinite(sideObj.iv) ? trimZero(sideObj.iv, 2) : (sideObj && sideObj.ltp > 0 ? '0' : '—');
       } else {
         const fPx = snap.futuresByExpiry?.[chosenExp] || snap.futures || snap.spot;
         el('chip-price').textContent = Number.isFinite(fPx) ? trimZero(fPx, 2) : '—';

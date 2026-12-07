@@ -290,6 +290,10 @@
       iv = existingIv > 3 ? existingIv / 100 : existingIv;
     } else if (Q && Number.isFinite(refPrice) && refPrice > 0 && Number.isFinite(ltp) && ltp > 0) {
       iv = Q.impliedVolatility(type, refPrice, strike, days, ltp, r, q);
+      if ((iv === null || !Number.isFinite(iv) || iv <= 0) && !useFut) {
+        // Retry with Black-76 (q = r) when near-expiry spot parity differs slightly from futures parity
+        iv = Q.impliedVolatility(type, refPrice, strike, days, ltp, r, r);
+      }
     }
     if (iv !== null && Number.isFinite(iv) && iv > 0 && E) {
       const g = E.greeks(type, refPrice, strike, days, iv, r, q, useFut);
@@ -526,6 +530,23 @@
         const repRes = await tryBackendJson('/api/aliceblue/replay?' + new URLSearchParams({ underlying: sym, expiry: firstCode, exch }));
         if (repRes?.dataset) liveFrame = extractLatestFrameFromDataset(repRes.dataset, sym);
       }
+      // Weekly expiries (e.g. NIFTY 08DEC26) carry no FUT contract — also fetch live front-month monthly snapshot for real Futures Price!
+      if (liveFrame && !(liveFrame.futures > 0) && liveExps.length > 1) {
+        const firstMonth = liveExps[0].slice(0, 7);
+        const sameMonthExps = liveExps.filter(e => e.startsWith(firstMonth));
+        const monthlyCandidate = sameMonthExps.at(-1) || liveExps[1];
+        if (monthlyCandidate && monthlyCandidate !== liveExps[0]) {
+          const mSnap = await tryBackendJson('/api/aliceblue/snapshot?' + new URLSearchParams({ underlying: sym, expiry: isoToBrokerCode(monthlyCandidate), exch }));
+          const mExt = mSnap?.dataset ? extractLatestFrameFromDataset(mSnap.dataset, sym) : null;
+          if (mExt) {
+            if (mExt.futures > 0) liveFrame.futures = mExt.futures;
+            Object.assign(liveFrame.futuresByExpiry, mExt.futuresByExpiry || {});
+            for (const [mExp, mRows] of Object.entries(mExt.chainsByExpiry || {})) {
+              if (mRows?.length) liveFrame.chainsByExpiry[mExp] = mRows;
+            }
+          }
+        }
+      }
       const cRes = await tryBackendJson('/api/aliceblue/underlying-candles?' + new URLSearchParams({ underlying: sym, exch }));
       if (Array.isArray(cRes?.candles) && cRes.candles.length) liveCandles = cRes.candles;
     }
@@ -549,8 +570,10 @@
 
     // Merge chains: prefer fresher liveFrame / staticFrame for its expiry, keep all other expiries from histInfo!
     const chainsByExpiry = { ...(histInfo?.chainsByExpiry || {}) };
-    const futuresByExpiry = { ...(histInfo?.futuresByExpiry || {}) };
     const primaryFrame = liveFrame || staticFrame;
+    const isFreshLive = Boolean(liveFrame?.asOfDay && (!histInfo?.latestDay || liveFrame.asOfDay > histInfo.latestDay));
+    // Never let an older archive futures close override a live trading day's futures price!
+    const futuresByExpiry = isFreshLive ? {} : { ...(histInfo?.futuresByExpiry || {}) };
     if (primaryFrame) {
       for (const [expIso, rows] of Object.entries(primaryFrame.chainsByExpiry || {})) {
         if (rows?.length) chainsByExpiry[expIso] = rows;
@@ -572,10 +595,23 @@
     const prevSpot = histInfo?.prevSpot || (histInfo?.priceHistory?.length >= 2 ? histInfo.priceHistory[histInfo.priceHistory.length - 2].spot : spot);
     const spotChangePct = spot > 0 && prevSpot > 0 ? Number((((spot - prevSpot) / prevSpot) * 100).toFixed(2)) : 0;
 
-    // Pick front futures (prefer monthly / earliest available futures)
+    // Pick front futures (prefer exact live/same-day exchange FUT quote; when live snapshot omits FUT,
+    // compute no-arbitrage Put-Call Parity synthetic forward K + (CE - PE) from live monthly ATM pair — never stale archive close!)
     const futExps = Object.keys(futuresByExpiry).filter(e => e >= asOfDay && futuresByExpiry[e] > 0).sort();
     const futuresExpiry = futExps[0] || expiries[0] || '';
-    const futures = (futuresExpiry && futuresByExpiry[futuresExpiry]) || primaryFrame?.futures || histInfo?.futures || spot;
+    let futures = (futuresExpiry && futuresByExpiry[futuresExpiry]) || primaryFrame?.futures || (isFreshLive ? null : histInfo?.futures) || null;
+    if (!(futures > 0) && spot > 0) {
+      const monthlyExp = expiries.filter(e => e.startsWith((expiries[0] || asOfDay).slice(0, 7))).at(-1) || expiries[0];
+      const pRows = (monthlyExp && chainsByExpiry[monthlyExp]) || chainsByExpiry[expiries[0]] || [];
+      if (pRows.length) {
+        const atmRow = pRows.reduce((b, r) => (Math.abs(r.strike - spot) < Math.abs(b.strike - spot) ? r : b), pRows[0]);
+        if (atmRow?.ce?.ltp > 0 && atmRow?.pe?.ltp > 0) {
+          futures = Number((atmRow.strike + atmRow.ce.ltp - atmRow.pe.ltp).toFixed(2));
+          if (monthlyExp) futuresByExpiry[monthlyExp] = futures;
+        }
+      }
+      if (!(futures > 0)) futures = spot;
+    }
 
     const instList = await loadInstruments();
     const instMeta = instList.find(x => x.symbol === sym && x.exchange === exch);
