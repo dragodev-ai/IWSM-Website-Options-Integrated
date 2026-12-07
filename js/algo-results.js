@@ -149,6 +149,10 @@
               </svg>
             </div>
             <div class="ar-strat-titles">
+              <div class="ar-bse-approval-tag" aria-label="Approved by BSE">
+                <span class="ar-bse-approval-label">Approved by</span>
+                <img class="ar-bse-approval-logo" src="assets/featured-logos/bse-mark.webp" alt="BSE" width="38" height="21" decoding="async">
+              </div>
               <h3 id="ar-strat-title">${esc(data.strategyName || 'SENSEX Option Buying')}</h3>
               <p id="ar-strat-subtitle">${esc(data.subtitle || 'Option buying scalping strategy')}</p>
             </div>
