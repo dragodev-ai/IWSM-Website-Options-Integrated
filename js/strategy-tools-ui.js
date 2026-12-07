@@ -95,6 +95,7 @@
   document.querySelector('.tools-tabs').onkeydown = e => { const tabs = [...document.querySelectorAll('[data-tool]')], i = tabs.indexOf(document.activeElement); if (i < 0 || !['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return; e.preventDefault(); const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length-1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length; selectTab(tabs[next].dataset.tool,true); };
   window.addEventListener('iwsm:history-data-changed', refreshData);
   window.addEventListener('iwsm:strategies-saved', refreshSaved);
-  window.addEventListener('storage', e => { if (e.key === 'iwsm_strategy_lab_v1' || e.key === null) refreshSaved(); });
+  window.addEventListener('iwsm:opstra-portfolio-changed', refreshSaved);
+  window.addEventListener('storage', e => { if (e.key === 'iwsm_strategy_lab_v1' || e.key === 'iwsm_opstra_portfolio_v1' || e.key === null) refreshSaved(); });
   refreshData(); refreshSaved();
 })();

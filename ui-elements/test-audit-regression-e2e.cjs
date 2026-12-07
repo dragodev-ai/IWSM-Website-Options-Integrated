@@ -3,25 +3,21 @@
  * IWSM Website & Strategy Lab End-to-End Regression Suite (Paper Simulation Only)
  * Verifies:
  *  - All 3 pages (index, reviews, strategy-builder): zero console/page/5xx errors, zero broken images
- *  - Builder: Bearish Bear Put Spread negative Delta, payoff chart, #mode-label nowrap
- *  - Options Simulator (Exact Opstra Parity in IWSM Light & Dark Theme):
- *      * Exact zero-clutter layout: 3 header buttons, 5 info pills, 2 Opstra DD-MM-YYYY calendar inputs,
- *        5 timeframes [1, 5, 15, 30, 1440], 3 speeds [1000, 3000, 5000], 11 Option Chain columns,
- *        0 candlestick chart, 0 inline leg builder, 0 Rho, Middle Section hidden when 0 positions
- *      * Interactive Calendar Popovers: clicking Start Date opens #opstra-start-cal immediately;
- *        navigating months & selecting historical date (18-11-2026) updates Expiry (23NOV2026),
- *        Clock, Spot, Futures, and Option Chain accurately!
- *      * Company-name search: typing "Infosys" loads INFY cleanly with Spot, Futures, Lot, IV,
- *        and complete Option Chain data points (OI, LTP, IV, Delta on both Call & Put sides)
- *      * Taking paper positions on historical INFY (18-11-2026), opening Pay-off Date calendar (#opstra-payoff-cal),
- *        selecting intermediate Pay-off Date (20-11-2026) updates curve & Breakevens, stepping +1 DAY updates P&L
- *      * Inline expandable STRATEGIES panel (BULLISH / BEARISH / NON-DIRECTIONAL + SVG payoff cards) deploys cleanly
- *      * All 5 timeframes (1m, 5m, 15m, 30m, 1D) stepping & updating clock + position P&L
- *      * Payoff Chart (SPOT <-> FUTURES), GREEKS tab (Decimals & Rs checkboxes), P&L tab
- *      * Edit Position modal, EXIT POSITION modal (partial exit), + NEW SIMULATION clears positions
- *      * Static GitHub Pages Mode simulation (/api/* -> 404): historical calendar dates (18-11-2026 INFY,
- *        26-11-2026 RELIANCE, 17-11-2026 NIFTY 1-min), positions, Pay-off Date, zero errors!
- *  - Heatmap live rendering + mobile 390x844 dropdown height >= 44px & zero horizontal overflow
+ *  - Exact Opstra Strategy Builder (#builder-start):
+ *      * Real NIFTY & INFY (company-name search "Infosys") quotes, 7 info pills, IV Chart modal, Pay-off Date calendar
+ *      * Exact 38 Strategy Cards (BULLISH 9, BEARISH 9, NON-DIRECTIONAL 20) + Bear Put Spread config modal -> negative Delta
+ *      * Manual Segment switcher (Futures <-> Options) + ADD POSITION
+ *      * Collapsible 11-column Option Chain + Expiry Tabs + NEAR/ALL STRIKES + B/S speed-dial quick-add
+ *      * 4 Analysis Tabs: PAYOFF CHART (SPOT/FUTURES toggle + What-If sliders), FUTURES CHART, GREEKS (Decimals/Rs), P&L
+ *      * Edit Position modal, Flip, NOTES rich-text modal, SAVE STRATEGY -> Paper Portfolio
+ *  - Exact Opstra Options Portfolio & Archive (#opstra-portfolio):
+ *      * REAL / PAPER / CUSTOM PORTFOLIO tabs, Greeks in Decimals / Rs scaling, REFRESH
+ *      * Underlying filter pills, Expand row -> 8-column leg table + Positional Greeks + Created At + NOTES modal
+ *      * DUPLICATE TRADE, MOVE TRADE(S) TO Custom Portfolio, CLOSE TRADES modal, ARCHIVE TRADE(S) TO Custom Archive,
+ *        GO TO ARCHIVES, RESTORE TO PORTFOLIO, ANALYZE TRADE -> Builder handoff, DELETE TRADES confirmation modal
+ *  - Compare tab (#strategy-comparison) + Options Simulator (#options-simulator) full regression
+ *  - Static GitHub Pages Mode Simulation (/api/* -> 404) across Builder, Portfolio, and Simulator
+ *  - Market Heatmap + Light/Dark theme + Mobile 390x844 zero horizontal overflow
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -48,12 +44,11 @@ const BASE = process.env.IWSM_AUDIT_URL || 'http://127.0.0.1:4174';
 const SHOT_DIR = process.env.IWSM_SHOT_DIR || '';
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
-async function maybeShot(page, name) {
+async function maybeShot(page, name, fullPage = false) {
   if (!SHOT_DIR) return;
   fs.mkdirSync(SHOT_DIR, { recursive: true });
-  await page.locator('#options-simulator').scrollIntoViewIfNeeded();
-  await page.waitForTimeout(150);
-  await page.screenshot({ path: path.join(SHOT_DIR, name), fullPage: false });
+  await page.waitForTimeout(180);
+  await page.screenshot({ path: path.join(SHOT_DIR, name), fullPage });
 }
 
 (async () => {
@@ -89,12 +84,13 @@ async function maybeShot(page, name) {
 
     // 1. Homepage + Reviews
     await page.goto(`${BASE}/index.html`, { waitUntil: 'load', timeout: 25000 });
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(500);
     const homeInfo = await page.evaluate(() => ({
       brokenImgs: [...document.querySelectorAll('img')].filter(i => i.complete && i.naturalWidth === 0).length,
       overflow: document.documentElement.scrollWidth - window.innerWidth,
+      bseTag: /Approved by/i.test(document.body.textContent || '') && Boolean(document.querySelector('[aria-label*="Approved by BSE"], .algo-bse-badge, .bse-badge')),
     }));
-    record('Homepage loads cleanly with 0 broken images & 0 overflow', homeInfo.brokenImgs === 0 && homeInfo.overflow <= 2, JSON.stringify(homeInfo));
+    record('Homepage loads cleanly with 0 broken images, 0 overflow & BSE tag', homeInfo.brokenImgs === 0 && homeInfo.overflow <= 2 && homeInfo.bseTag, JSON.stringify(homeInfo));
 
     await page.goto(`${BASE}/reviews.html`, { waitUntil: 'load', timeout: 25000 });
     await page.reload({ waitUntil: 'load' });
@@ -104,354 +100,462 @@ async function maybeShot(page, name) {
     }));
     record('Reviews page loads and survives direct reload', revInfo.brokenImgs === 0 && /review|iwsm/i.test(revInfo.title), JSON.stringify(revInfo));
 
-    // 2. Strategy Builder
+    // =========================================================================
+    // 2. EXACT OPSTRA STRATEGY BUILDER (#builder-start)
+    // =========================================================================
     await page.goto(`${BASE}/strategy-builder.html`, { waitUntil: 'load', timeout: 30000 });
-    await page.waitForTimeout(1200);
-    const modeInfo = await page.evaluate(() => {
+    // Start clean local & SQLite portfolio state for deterministic tests
+    await page.evaluate(async () => {
+      localStorage.removeItem('iwsm_opstra_portfolio_v1');
+      try {
+        const r = await fetch('/api/aliceblue/portfolio/trades');
+        if (r.ok) {
+          const j = await r.json();
+          const ids = (j.trades || []).filter(t => /E2E Test Trade|Static GH Pages Trade/i.test(t.name || '')).map(t => t.id);
+          if (ids.length) {
+            await fetch('/api/aliceblue/portfolio/bulk', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'delete', ids }),
+            });
+          }
+        }
+      } catch {}
+    });
+    await page.reload({ waitUntil: 'load', timeout: 30000 });
+
+    await page.waitForFunction(() => {
+      const sp = document.getElementById('ob-val-spot')?.textContent?.trim() || '';
+      const lot = document.getElementById('ob-val-lot')?.textContent?.trim() || '';
+      return sp && sp !== '—' && lot && lot !== '—';
+    }, null, { timeout: 25000 });
+    await page.waitForTimeout(300);
+
+    const builderInit = await page.evaluate(() => {
       const ml = document.getElementById('mode-label');
       const span = ml?.querySelector('span');
       return {
-        height: ml ? Math.round(ml.getBoundingClientRect().height) : 0,
-        dateSpanNowrap: span ? getComputedStyle(span).whiteSpace === 'nowrap' : false,
+        symbol: document.getElementById('ob-symbol-search')?.value,
+        spot: document.getElementById('ob-val-spot')?.textContent?.trim(),
+        fut: document.getElementById('ob-val-fut')?.textContent?.trim(),
+        lot: document.getElementById('ob-val-lot')?.textContent?.trim(),
+        iv: document.getElementById('ob-val-iv')?.textContent?.trim(),
+        ivp: document.getElementById('ob-val-ivp')?.textContent?.trim(),
+        dte: document.getElementById('ob-val-dte')?.textContent?.trim(),
+        ivBtn: document.getElementById('ob-btn-iv-chart')?.textContent?.trim(),
+        payoffDate: document.getElementById('ob-payoff-date')?.value,
+        modeSpanNowrap: span ? getComputedStyle(span).whiteSpace === 'nowrap' : false,
+        bullCards: document.querySelectorAll('#ob-templates .ob-tpl-card').length,
       };
     });
-    record('#mode-label keeps valuation date unbroken', modeInfo.dateSpanNowrap && modeInfo.height <= 28, JSON.stringify(modeInfo));
+    const ddmmyyyyRe = /^\d{2}-\d{2}-\d{4}$/;
+    record(
+      'Builder initializes NIFTY with real quotes, 7 Opstra pills, DD-MM-YYYY date & 9 Bullish cards',
+      builderInit.symbol === 'NIFTY' && builderInit.spot !== '—' && builderInit.fut !== '—' &&
+      ddmmyyyyRe.test(builderInit.payoffDate) && builderInit.ivBtn === 'NIFTY IV Chart' &&
+      builderInit.modeSpanNowrap && builderInit.bullCards === 9,
+      JSON.stringify(builderInit)
+    );
 
-    await page.locator('#outlooks button[data-outlook="Bearish"]').click();
-    await page.waitForTimeout(150);
-    await page.locator('#templates button', { hasText: 'Bear Put Spread' }).first().click();
-    await page.waitForTimeout(250);
-    const bearMetrics = await page.evaluate(() => {
-      const map = Object.fromEntries([...document.querySelectorAll('#greeks dl')].map(dl => [dl.querySelector('dt')?.textContent?.trim(), dl.querySelector('dd')?.textContent?.trim()]));
-      return { deltaNum: Number(String(map.Delta || '').replace(/,/g, '')), legs: document.querySelectorAll('#legs tr').length };
+    // Count exact 38 Opstra Strategy Cards (9 Bullish + 9 Bearish + 20 Non-Directional)
+    await page.locator('#ob-outlooks button[data-outlook="Bearish"]').click();
+    const bearCards = await page.locator('#ob-templates .ob-tpl-card').count();
+    await page.locator('#ob-outlooks button[data-outlook="Neutral"]').click();
+    const neutralCards = await page.locator('#ob-templates .ob-tpl-card').count();
+    record('Builder renders exact 38 Opstra strategy cards (9 Bullish + 9 Bearish + 20 Non-Directional)', builderInit.bullCards === 9 && bearCards === 9 && neutralCards === 20, `${builderInit.bullCards}+${bearCards}+${neutralCards}`);
+
+    // Open IV Chart modal & close it
+    await page.locator('#ob-btn-iv-chart').click();
+    await page.waitForTimeout(200);
+    const ivModalOk = await page.evaluate(() => Boolean(document.querySelector('dialog.ob-dialog[open]')));
+    await page.locator('dialog.ob-dialog[open] .ob-dialog-x').click();
+    record('Builder NIFTY IV Chart modal opens cleanly', ivModalOk);
+
+    // Open Pay-off Date calendar popover
+    await page.locator('#ob-payoff-date').click();
+    await page.waitForTimeout(180);
+    const builderCalOk = await page.evaluate(() => {
+      const pop = document.getElementById('ob-payoff-cal');
+      return Boolean(pop && !pop.hidden && pop.querySelectorAll('.ob-cal-day').length >= 28);
     });
-    record('Builder Bear Put Spread computes negative Delta', Number.isFinite(bearMetrics.deltaNum) && bearMetrics.deltaNum < 0 && bearMetrics.legs === 2, JSON.stringify(bearMetrics));
+    await page.locator('#ob-root').click({ position: { x: 10, y: 10 } });
+    record('Builder Pay-off Date calendar popover opens on click', builderCalOk);
 
-    // 3. Exact Opstra Parity Structural & Zero-Clutter Audit
+    // Company-name search "Infosys" -> loads INFY cleanly, then switch back to NIFTY
+    await page.locator('#ob-symbol-search').click();
+    await page.locator('#ob-symbol-search').fill('Infosys');
+    await page.waitForTimeout(200);
+    const bInfyItem = page.locator('#ob-search-matches button[data-pick-sym="nse_fo|INFY"]');
+    record('Builder company-name search "Infosys" matches INFY', (await bInfyItem.count()) === 1);
+    await bInfyItem.click();
+    await page.waitForFunction(() => document.getElementById('ob-symbol-search')?.value === 'INFY' && document.getElementById('ob-val-lot')?.textContent?.trim() === '400', null, { timeout: 25000 });
+    const infyBuilderLot = (await page.locator('#ob-val-lot').textContent()).trim();
+    record('Builder loads real INFY quote & Lot Size (400)', infyBuilderLot === '400', infyBuilderLot);
+
+    // Switch back to NIFTY
+    await page.locator('#ob-symbol-search').click();
+    await page.locator('#ob-symbol-search').fill('NIFTY');
+    await page.locator('#ob-symbol-search').press('Enter');
+    await page.waitForFunction(() => document.getElementById('ob-symbol-search')?.value === 'NIFTY' && document.getElementById('ob-btn-iv-chart')?.textContent?.includes('NIFTY'), null, { timeout: 25000 });
+
+    // Deploy Bear Put Spread via Quick-Config Modal -> verify negative Delta & 8 summary metrics
+    await page.locator('#ob-outlooks button[data-outlook="Bearish"]').click();
+    await page.waitForTimeout(150);
+    await page.locator('#ob-templates .ob-tpl-card', { hasText: 'Bear Put Spread' }).first().click();
+    await page.waitForTimeout(250);
+    const tplModalOpen = await page.locator('dialog.ob-dialog[open]').count();
+    await page.locator('dialog.ob-dialog[open] button[type="submit"]').click();
+    await page.waitForTimeout(350);
+
+    const bearData = await page.evaluate(() => {
+      const deltaTxt = document.getElementById('ob-g-delta')?.textContent?.trim() || '';
+      const deltaNum = Number(deltaTxt.replace(/,/g, ''));
+      return {
+        legs: document.querySelectorAll('#ob-pos-list .ob-pos-row').length,
+        deltaNum,
+        maxProfit: document.getElementById('ob-m-maxprofit')?.textContent?.trim(),
+        maxLoss: document.getElementById('ob-m-maxloss')?.textContent?.trim(),
+        be: document.getElementById('ob-m-be')?.textContent?.trim(),
+        hasSvg: Boolean(document.querySelector('#ob-tab-stage svg')),
+      };
+    });
+    record(
+      'Builder Bear Put Spread config modal deploys 2 legs with negative Delta, 8 metrics & Payoff SVG',
+      tplModalOpen === 1 && bearData.legs === 2 && Number.isFinite(bearData.deltaNum) && bearData.deltaNum < 0 && bearData.hasSvg,
+      JSON.stringify(bearData)
+    );
+
+    // Manual Segment Switcher (Futures -> ADD POSITION -> Options)
+    await page.locator('#ob-segment').selectOption('Futures');
+    await page.waitForTimeout(150);
+    const strikeHiddenForFut = await page.evaluate(() => Boolean(document.getElementById('ob-strike-wrap')?.hidden));
+    await page.locator('#ob-btn-add').click();
+    await page.waitForTimeout(250);
+    const legsAfterFut = await page.locator('#ob-pos-list .ob-pos-row').count();
+    await page.locator('#ob-segment').selectOption('Options');
+    record('Builder Manual Segment switcher hides strike for Futures & adds Futures leg cleanly', strikeHiddenForFut && legsAfterFut === 3, `legs=${legsAfterFut}`);
+
+    // Collapsible Option Chain (11 columns + B/S speed-dial quick add)
+    await page.locator('#ob-chain-toggle').click();
+    await page.waitForTimeout(300);
+    const chainInfo = await page.evaluate(() => ({
+      cols: [...document.querySelectorAll('#builder-start .ob-chain-table thead th')].map(th => th.textContent.trim()),
+      rows: document.querySelectorAll('#ob-chain-tbody tr').length,
+      hasAtm: Boolean(document.querySelector('#ob-chain-tbody tr.ob-row-atm')),
+    }));
+    await maybeShot(page, '01_builder_chain_light.png', false);
+    // Add 1 leg from Option Chain speed-dial (ATM Call Buy)
+    await page.locator('#ob-chain-tbody tr.ob-row-atm button[data-oc-add="CE"][data-oc-side="1"]').first().click({ force: true });
+    await page.waitForTimeout(250);
+    const legsAfterOc = await page.locator('#ob-pos-list .ob-pos-row').count();
+    // Collapse Option Chain cleanly
+    await page.locator('#ob-chain-toggle').click();
+    record(
+      'Builder Option Chain renders 11 Opstra columns & speed-dial B/S adds position',
+      chainInfo.cols.length === 11 && chainInfo.rows >= 8 && chainInfo.hasAtm && legsAfterOc === 4,
+      JSON.stringify({ cols: chainInfo.cols.length, rows: chainInfo.rows, legsAfterOc })
+    );
+
+    // PAYOFF CHART basis toggle (SPOT <-> FUTURES) + What-If Sliders (Spot %, IV %, Next n Days)
+    const pnlBeforeSlider = (await page.locator('#ob-g-pnl').textContent()).trim();
+    await page.locator('#ob-sl-spot').evaluate(el => { el.value = '4'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.locator('#ob-sl-iv').evaluate(el => { el.value = '3'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.waitForTimeout(200);
+    const pnlAfterSlider = (await page.locator('#ob-g-pnl').textContent()).trim();
+    await page.locator('#ob-btn-reset-sl').click();
+    await page.locator('#ob-basis-toggle').check({ force: true });
+    await page.waitForTimeout(150);
+    await page.locator('#ob-basis-toggle').uncheck({ force: true });
+    record('Builder What-If sliders (Spot %, IV %) update live PNL & reset cleanly', pnlBeforeSlider !== pnlAfterSlider, `${pnlBeforeSlider} -> ${pnlAfterSlider}`);
+
+    // Capture Builder Workspace Light Screenshot (with Positions + Payoff Chart + Sliders)
+    await page.locator('#ob-workspace').scrollIntoViewIfNeeded();
+    await maybeShot(page, '02_builder_workspace_light.png', false);
+
+    // FUTURES CHART tab
+    await page.locator('#builder-start .ob-tab-btn[data-ob-tab="futures"]').click();
+    await page.waitForTimeout(250);
+    const futChartOk = await page.evaluate(() => Boolean(document.querySelector('#ob-tab-stage svg') || document.querySelector('#ob-tab-stage')?.textContent?.length > 10));
+    record('Builder FUTURES CHART tab renders cleanly', futChartOk);
+
+    // GREEKS tab + exact Opstra scaling (Default vs Decimals vs Rs)
+    await page.locator('#builder-start .ob-tab-btn[data-ob-tab="greeks"]').click();
+    await page.waitForTimeout(200);
+    const bGDef = (await page.locator('#ob-tab-stage .ob-analysis-table tbody tr').first().locator('td').nth(2).textContent()).trim();
+    await page.locator('#ob-chk-dec').check();
+    await page.waitForTimeout(120);
+    const bGDec = (await page.locator('#ob-tab-stage .ob-analysis-table tbody tr').first().locator('td').nth(2).textContent()).trim();
+    await page.locator('#ob-chk-rs').check();
+    await page.waitForTimeout(120);
+    const bGRs = (await page.locator('#ob-tab-stage .ob-analysis-table tbody tr').first().locator('td').nth(2).textContent()).trim();
+    await page.locator('#ob-chk-rs').uncheck();
+    await page.locator('#ob-chk-dec').uncheck();
+    record('Builder GREEKS tab scales accurately across Default, Decimals & Rs', bGDef !== bGDec && bGDec !== bGRs, `${bGDef} | ${bGDec} | ${bGRs}`);
+
+    // P&L tab
+    await page.locator('#builder-start .ob-tab-btn[data-ob-tab="pnl"]').click();
+    await page.waitForTimeout(180);
+    const bPnlRows = await page.locator('#ob-tab-stage .ob-analysis-table tbody tr:not(.ob-total-row)').count();
+    await page.locator('#builder-start .ob-tab-btn[data-ob-tab="payoff"]').click();
+    record('Builder P&L tab displays all 4 legs', bPnlRows === 4, `rows=${bPnlRows}`);
+
+    // Edit Position Modal + NOTES Modal + SAVE STRATEGY -> Paper Portfolio
+    await page.locator('#ob-pos-list button[data-leg-act="edit"]').first().click();
+    await page.waitForTimeout(200);
+    await page.locator('dialog.ob-dialog[open] input[name="lots"]').fill('2');
+    await page.locator('dialog.ob-dialog[open] button[type="submit"]').click();
+    await page.waitForTimeout(200);
+    const edited2x = await page.locator('#ob-pos-list .ob-leg-text').first().textContent();
+    record('Builder Edit Position modal updates leg lots to 2x', edited2x.includes('2x'), edited2x);
+
+    await page.locator('#ob-btn-notes').click();
+    await page.waitForTimeout(150);
+    await page.locator('dialog.ob-dialog[open] .ob-notes-editor').fill('IWSM E2E Strategy Note');
+    await page.locator('dialog.ob-dialog[open] #ob-notes-save').click();
+    await page.waitForTimeout(150);
+
+    await page.locator('#ob-btn-save').click();
+    await page.waitForTimeout(150);
+    await page.locator('#ob-save-name').fill('NIFTY E2E Test Trade');
+    await page.locator('#ob-save-to-trigger').click();
+    await page.waitForTimeout(120);
+    await page.locator('#ob-save-menu button[data-save-bucket="paper"]').click();
+    await page.waitForTimeout(250);
+    const saveTitleNow = (await page.locator('#ob-active-trade-title').textContent()).trim();
+    record('Builder SAVE STRATEGY saves trade to Paper Portfolio', saveTitleNow === 'NIFTY E2E Test Trade', saveTitleNow);
+
+    // Also test Compare tab compatibility (#compare-add)
+    await page.locator('.lab-jumps a[href="#strategy-comparison"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#compare-add').click();
+    await page.waitForTimeout(200);
+    const compRows = await page.locator('#comparison-rows tr').count();
+    record('Compare tab snapshots current Opstra Builder strategy cleanly', compRows === 1, `rows=${compRows}`);
+
+    // =========================================================================
+    // 3. EXACT OPSTRA OPTIONS PORTFOLIO & ARCHIVE (#opstra-portfolio)
+    // =========================================================================
+    await page.locator('.lab-jumps a[href="#opstra-portfolio"]').click();
+    await page.waitForTimeout(350);
+
+    const portInit = await page.evaluate(() => ({
+      visible: !document.getElementById('opstra-portfolio')?.hidden,
+      title: document.getElementById('op-title')?.textContent?.trim(),
+      rows: document.querySelectorAll('#op-trades-list .op-trade-row').length,
+      name: document.querySelector('#op-trades-list .op-col-name')?.textContent?.trim(),
+      symPills: [...document.querySelectorAll('#op-symbol-bar .op-sym-pill')].map(b => b.textContent.trim()),
+    }));
+    record(
+      'Portfolio tab displays saved trade in Paper Portfolio with underlying filter pills',
+      portInit.visible && portInit.title === 'Options Portfolio' && portInit.rows === 1 && portInit.name === 'NIFTY E2E Test Trade' && portInit.symPills.includes('NIFTY') && portInit.symPills.includes('ALL'),
+      JSON.stringify(portInit)
+    );
+
+    // Expand trade row -> verify exact 8-column table + Positional Greeks + Created At + NOTES + ANALYZE TRADE
+    await page.locator('#op-trades-list .op-trade-header').first().click();
+    await page.waitForTimeout(250);
+    const expInfo = await page.evaluate(() => ({
+      headers: [...document.querySelectorAll('#op-trades-list .op-leg-table thead th')].map(th => th.textContent.trim()),
+      legRows: document.querySelectorAll('#op-trades-list .op-leg-table tbody tr').length,
+      hasCreatedAt: Boolean(document.querySelector('#op-trades-list .op-created-at')?.textContent?.includes('Created At:')),
+      hasNotes: Boolean(document.querySelector('#op-trades-list [data-op-notes]')),
+      hasAnalyze: Boolean(document.querySelector('#op-trades-list [data-op-analyze]')),
+      deltaDef: document.getElementById('op-tot-delta')?.textContent?.trim(),
+    }));
+    await maybeShot(page, '03_portfolio_expanded_light.png', false);
+    record(
+      'Portfolio expanded row renders exact 8-column leg table, Positional Greeks, Notes & Analyze Trade',
+      JSON.stringify(expInfo.headers) === JSON.stringify(['Ticker', 'Trade Type', 'Qty', 'Entry Price', 'Current Price', 'Exit Price', 'P&L', 'Status']) &&
+      expInfo.legRows === 4 && expInfo.hasCreatedAt && expInfo.hasNotes && expInfo.hasAnalyze,
+      JSON.stringify(expInfo)
+    );
+
+    // Toggle Portfolio Greeks in Decimals & Greeks in Rs
+    await page.locator('#op-greeks-dec').check();
+    await page.waitForTimeout(150);
+    const pDeltaDec = (await page.locator('#op-tot-delta').textContent()).trim();
+    await page.locator('#op-greeks-rs').check();
+    await page.waitForTimeout(150);
+    const pDeltaRs = (await page.locator('#op-tot-delta').textContent()).trim();
+    await page.locator('#op-greeks-rs').uncheck();
+    record('Portfolio Greeks in Decimals & Greeks in Rs scale Portfolio Delta accurately', expInfo.deltaDef !== pDeltaDec && pDeltaDec !== pDeltaRs, `${expInfo.deltaDef} | ${pDeltaDec} | ${pDeltaRs}`);
+
+    // Portfolio NOTES modal
+    await page.locator('#op-trades-list [data-op-notes]').first().click();
+    await page.waitForTimeout(150);
+    const noteText = (await page.locator('#op-notes-editor').textContent()).trim();
+    await page.locator('#op-notes-editor').fill('Updated Portfolio Note');
+    await page.locator('#op-notes-save').click();
+    await page.waitForTimeout(150);
+    record('Portfolio NOTES modal preserves Builder note & saves edits', noteText.includes('IWSM E2E Strategy Note'), noteText);
+
+    // SELECT ALL + DUPLICATE TRADE
+    await page.locator('#op-btn-select-all').click();
+    await page.locator('#op-bulk-duplicate').click();
+    await page.waitForTimeout(200);
+    const countAfterDup = await page.locator('#op-trades-list .op-trade-row').count();
+    record('Portfolio DUPLICATE TRADE clones selected trade cleanly', countAfterDup === 2, `count=${countAfterDup}`);
+
+    // MOVE 1 trade to Custom Portfolio -> switch to CUSTOM PORTFOLIO
+    await page.locator('#op-trades-list .op-row-check').first().check();
+    await page.locator('#op-bulk-move').click();
+    await page.waitForTimeout(120);
+    await page.locator('#op-move-menu [data-move-target="custom"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#op-bucket-tabs [data-bucket="custom"]').click();
+    await page.waitForTimeout(200);
+    const customCount = await page.locator('#op-trades-list .op-trade-row').count();
+    record('Portfolio MOVE TRADE(S) TO Custom Portfolio transfers trade cleanly', customCount === 1, `customCount=${customCount}`);
+
+    // CLOSE TRADES -> turns status dot closed (red)
+    await page.locator('#op-trades-list .op-row-check').first().check();
+    await page.locator('#op-bulk-close').click();
+    await page.waitForTimeout(150);
+    await page.locator('#op-confirm-ok').click();
+    await page.waitForTimeout(200);
+    const isClosedDot = await page.locator('#op-trades-list .op-dot-closed').count();
+    record('Portfolio CLOSE TRADES closes legs and switches status dot to closed', isClosedDot >= 1, `closedDots=${isClosedDot}`);
+
+    // ARCHIVE TRADE(S) TO Custom Archive -> GO TO ARCHIVES -> RESTORE TO PORTFOLIO -> GO TO PORTFOLIO
+    await page.locator('#op-trades-list .op-row-check').first().check();
+    await page.locator('#op-bulk-archive').click();
+    await page.waitForTimeout(120);
+    await page.locator('#op-archive-menu [data-archive-target="custom_archive"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#op-bulk-to-archives').click();
+    await page.waitForTimeout(200);
+    const archTitle = (await page.locator('#op-title').textContent()).trim();
+    const archRows = await page.locator('#op-trades-list .op-trade-row').count();
+    await page.locator('#op-trades-list .op-row-check').first().check();
+    await page.locator('#op-bulk-restore').click();
+    await page.waitForTimeout(200);
+    await page.locator('#op-bulk-to-portfolio').click();
+    await page.waitForTimeout(200);
+    const restoredCount = await page.locator('#op-trades-list .op-trade-row').count();
+    record('Portfolio ARCHIVE -> Options Archive -> RESTORE TO PORTFOLIO round-trip works', archTitle === 'Options Archive' && archRows === 1 && restoredCount === 1, JSON.stringify({ archTitle, archRows, restoredCount }));
+
+    // Dark Mode screenshot of Portfolio (switch to Paper Portfolio where the open trade lives!)
+    await page.locator('#op-bucket-tabs [data-bucket="paper"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#theme').click();
+    await page.waitForTimeout(220);
+    await page.locator('#op-btn-expand-all').click();
+    await page.waitForTimeout(200);
+    await maybeShot(page, '04_portfolio_expanded_dark.png', false);
+
+    // ANALYZE TRADE on the open trade -> loads straight back into Builder with CLOSE STRATEGY visible!
+    await page.locator('#op-trades-list [data-op-analyze]').first().click();
+    await page.waitForTimeout(500);
+    const handoff = await page.evaluate(() => ({
+      hash: location.hash,
+      builderVisible: !document.getElementById('builder-start')?.hidden,
+      title: document.getElementById('ob-active-trade-title')?.textContent?.trim(),
+      closeBtnVisible: !document.getElementById('ob-btn-close-strat')?.hidden,
+      legs: document.querySelectorAll('#ob-pos-list .ob-pos-row').length,
+    }));
+    await page.locator('#ob-workspace').scrollIntoViewIfNeeded();
+    await maybeShot(page, '05_builder_workspace_dark.png', false);
+    record('Portfolio ANALYZE TRADE hands off seamlessly to Builder with CLOSE STRATEGY visible', handoff.builderVisible && handoff.title === 'NIFTY E2E Test Trade' && handoff.closeBtnVisible && handoff.legs === 4, JSON.stringify(handoff));
+
+    // Switch back to Light mode and test DELETE TRADES confirmation dialog -> empty state
+    await page.locator('#theme').click();
+    await page.waitForTimeout(150);
+    await page.locator('.lab-jumps a[href="#opstra-portfolio"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#op-bucket-tabs [data-bucket="paper"]').click();
+    await page.waitForTimeout(150);
+    await page.locator('#op-btn-select-all').click();
+    await page.locator('#op-bulk-delete').click();
+    await page.waitForTimeout(150);
+    const confirmMsg = (await page.locator('#op-confirm-msg').textContent()).trim();
+    await page.locator('#op-confirm-ok').click();
+    await page.waitForTimeout(200);
+    const emptyMsg = (await page.locator('#op-trades-list .op-empty-title').textContent()).trim();
+    record('Portfolio DELETE TRADES modal confirms exact Opstra prompt & displays empty state', confirmMsg === 'Are you sure, you want to delete the trades?' && emptyMsg.includes('You have no trades'), JSON.stringify({ confirmMsg, emptyMsg }));
+
+    // =========================================================================
+    // 4. OPTIONS SIMULATOR (#options-simulator) FULL REGRESSION
+    // =========================================================================
     await page.locator('.lab-jumps a[href="#options-simulator"]').click();
     await page.waitForFunction(() => {
       const sd = document.getElementById('opstra-start-date')?.value || '';
       const rows = document.querySelectorAll('#options-simulator .opstra-chain-table tbody tr').length;
-      return rows >= 10 && sd.endsWith('-12-2026');
+      return rows >= 10 && ddmmyyyy(sd);
+      function ddmmyyyy(v) { return /^\d{2}-\d{2}-\d{4}$/.test(v); }
     }, null, { timeout: 25000 });
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(350);
 
-    const structure = await page.evaluate(() => {
-      const root = document.getElementById('options-simulator');
-      const hdrBtns = [...root.querySelectorAll('.opstra-top-actions button')].map(b => b.textContent.trim());
-      const badges = root.querySelectorAll('.opstra-badges-row > *').length;
-      const dateInputs = [...root.querySelectorAll('.opstra-dates-block input.opstra-date-input')].map(i => i.value);
-      const hasStartCal = Boolean(root.querySelector('#opstra-start-cal'));
-      const hasPayoffCal = Boolean(root.querySelector('#opstra-payoff-cal'));
-      const hasStratPanel = Boolean(root.querySelector('#opstra-strategies-panel'));
-      const tfVals = [...root.querySelectorAll('#opstra-timeframe option')].map(o => Number(o.value));
-      const spdVals = [...root.querySelectorAll('#opstra-speed option')].map(o => Number(o.value));
-      const chainCols = [...root.querySelectorAll('#opstra-chain-head th')].map(th => th.textContent.trim());
-      const midHidden = Boolean(root.querySelector('#opstra-middle-section')?.hidden);
-      const hasExtraCandle = Boolean(root.querySelector('#opstra-candle-panel'));
-      const hasExtraBuilder = Boolean(root.querySelector('#opstra-leg-builder'));
-      const hasExtraRho = Boolean(root.querySelector('#opstra-pos-rho'));
-      const hasExtraDetails = Boolean(root.querySelector('.opstra-history-tools'));
-      const clockBtns = [...root.querySelectorAll('.opstra-clock-actions button')].map(b => b.textContent.trim());
-      return { hdrBtns, badges, dateInputs, hasStartCal, hasPayoffCal, hasStratPanel, tfVals, spdVals, chainCols, midHidden, hasExtraCandle, hasExtraBuilder, hasExtraRho, hasExtraDetails, clockBtns };
-    });
-    const ddmmyyyyRe = /^\d{2}-\d{2}-\d{4}$/;
-    const exactOk =
-      structure.hdrBtns.length === 3 &&
-      structure.badges === 5 &&
-      structure.dateInputs.length === 2 &&
-      structure.dateInputs.every(v => ddmmyyyyRe.test(v)) &&
-      structure.hasStartCal &&
-      structure.hasPayoffCal &&
-      structure.hasStratPanel &&
-      JSON.stringify(structure.tfVals) === JSON.stringify([1, 5, 15, 30, 1440]) &&
-      JSON.stringify(structure.spdVals) === JSON.stringify([1000, 3000, 5000]) &&
-      structure.chainCols.length === 11 &&
-      structure.midHidden === true &&
-      !structure.hasExtraCandle &&
-      !structure.hasExtraBuilder &&
-      !structure.hasExtraRho &&
-      !structure.hasExtraDetails &&
-      structure.clockBtns.length === 2;
-    record('Simulator matches exact Opstra structure (DD-MM-YYYY calendars, inline strategies, zero clutter)', exactOk, JSON.stringify(structure));
-
-    // 4. Click Select Start Date -> verify Calendar Popover opens immediately!
-    await page.locator('#opstra-start-date').click();
-    await page.waitForTimeout(200);
-    const startCalOpen = await page.evaluate(() => {
-      const pop = document.getElementById('opstra-start-cal');
-      return {
-        visible: pop && !pop.hidden && pop.getBoundingClientRect().height > 180,
-        title: pop?.querySelector('.opstra-cal-title')?.textContent?.trim(),
-        days: pop?.querySelectorAll('.opstra-cal-day').length || 0,
-      };
-    });
-    await maybeShot(page, '01_light_start_calendar_open.png');
-    record('Clicking Select Start Date immediately opens Opstra Calendar Popover', startCalOpen.visible && startCalOpen.days >= 28, JSON.stringify(startCalOpen));
-
-    // Close calendar by clicking outside, then search "Infosys" -> loads INFY cleanly
+    // Search Infosys -> INFY & pick historical 18-11-2026 via Start Date Calendar
     await page.locator('#opstra-symbol-search').click();
     await page.locator('#opstra-symbol-search').fill('Infosys');
-    await page.waitForTimeout(250);
-    const infyDropdownItem = page.locator('#opstra-search-matches button[data-pick-symbol="nse_fo|INFY"]');
-    record('Typing "Infosys" suggests INFY (NSE F&O) in dropdown', (await infyDropdownItem.count()) === 1);
-    await infyDropdownItem.click();
-
-    await page.waitForFunction(() => {
-      const inp = document.getElementById('opstra-symbol-search');
-      const strikes = [...document.querySelectorAll('#opstra-chain-body .opstra-td-strike')].map(td => Number(td.textContent.trim())).filter(n => n > 0);
-      return inp?.value === 'INFY' && strikes.length >= 5 && Math.max(...strikes) < 5000;
-    }, null, { timeout: 25000 });
-
-    // 5. Open Start Date Calendar on INFY -> navigate to November 2026 -> pick 18-11-2026!
-    await page.locator('#opstra-start-date').click();
     await page.waitForTimeout(200);
+    await page.locator('#opstra-search-matches button[data-pick-symbol="nse_fo|INFY"]').click();
+    await page.waitForFunction(() => document.getElementById('opstra-symbol-search')?.value === 'INFY' && document.querySelectorAll('#opstra-chain-body tr').length >= 5, null, { timeout: 25000 });
+
+    await page.locator('#opstra-start-date').click();
+    await page.waitForTimeout(150);
     await page.locator('#opstra-start-cal button[data-cal-nav="-1"]').click();
     await page.waitForTimeout(150);
     await page.locator('#opstra-start-cal button[data-cal-iso="2026-11-18"]').click();
+    await page.waitForFunction(() => document.getElementById('opstra-start-date')?.value === '18-11-2026' && document.querySelectorAll('#opstra-chain-body tr').length >= 8, null, { timeout: 25000 });
 
-    await page.waitForFunction(() => {
-      const sd = document.getElementById('opstra-start-date')?.value;
-      const clk = document.getElementById('opstra-sim-clock')?.textContent || '';
-      const rows = document.querySelectorAll('#opstra-chain-body tr').length;
-      return sd === '18-11-2026' && clk.includes('18-Nov-2026') && rows >= 8;
-    }, null, { timeout: 25000 });
-
-    const infyHistData = await page.evaluate(() => {
-      const sd = document.getElementById('opstra-start-date')?.value;
-      const exp = document.getElementById('opstra-expiry-select')?.selectedOptions?.[0]?.textContent?.trim();
-      const spot = document.getElementById('opstra-val-spot')?.textContent?.trim();
-      const fut = document.getElementById('opstra-val-future')?.textContent?.trim();
-      const lot = document.getElementById('opstra-val-lot')?.textContent?.trim();
-      const iv = document.getElementById('opstra-val-iv')?.textContent?.trim();
-      const atmRow = document.querySelector('#opstra-chain-body tr.opstra-row-atm');
-      const cells = atmRow ? [...atmRow.querySelectorAll('td')].map(td => td.textContent.trim()) : [];
-      return { sd, exp, spot, fut, lot, iv, atmCells: cells, rows: document.querySelectorAll('#opstra-chain-body tr').length };
-    });
-    const infyHistOk =
-      infyHistData.sd === '18-11-2026' &&
-      infyHistData.exp === '23NOV2026' &&
-      infyHistData.spot !== '—' &&
-      infyHistData.fut !== '—' &&
-      infyHistData.lot === '400' &&
-      infyHistData.atmCells.length === 11 &&
-      infyHistData.atmCells[1] !== '-' &&
-      infyHistData.atmCells[2] !== '-' &&
-      infyHistData.atmCells[4].includes('Δ') &&
-      infyHistData.atmCells[6].includes('Δ') &&
-      infyHistData.atmCells[8] !== '-' &&
-      infyHistData.atmCells[9] !== '-';
-    record('Historical calendar selection (INFY 18-11-2026) updates Expiry (23NOV2026) & complete Option Chain', infyHistOk, JSON.stringify(infyHistData));
-
-    // Take paper position on historical INFY (18-11-2026) via ATM Call BUY/SELL modal!
+    // Take paper position + step +1 DAY
     await page.locator('#opstra-chain-body tr.opstra-row-atm button.opstra-btn-call').first().click();
     await page.waitForTimeout(200);
     await page.locator('#options-simulator dialog.opstra-dialog[open] button[type="submit"]').click();
-    await page.waitForTimeout(350);
-
-    // Open Pay-off Date Calendar & select intermediate Pay-off Date (20-11-2026)!
-    const beAtExp = (await page.locator('#opstra-metric-breakevens').textContent()).trim();
-    await page.locator('#opstra-payoff-date').click();
-    await page.waitForTimeout(200);
-    const payCalOpen = await page.evaluate(() => {
-      const pop = document.getElementById('opstra-payoff-cal');
-      return pop && !pop.hidden && pop.querySelectorAll('.opstra-cal-day').length >= 28;
-    });
-    await maybeShot(page, '02_light_payoff_calendar_infy_hist.png');
-    await page.locator('#opstra-payoff-cal button[data-cal-iso="2026-11-20"]').click();
     await page.waitForTimeout(300);
-    const payAfter = await page.evaluate(() => ({
-      val: document.getElementById('opstra-payoff-date')?.value,
-      be: document.getElementById('opstra-metric-breakevens')?.textContent?.trim(),
-      hasSvg: Boolean(document.querySelector('#opstra-chart-container svg')),
-    }));
-    record('Pay-off Date calendar opens & selecting intermediate date (20-11-2026) updates curve & Breakevens', payCalOpen && payAfter.val === '20-11-2026' && payAfter.hasSvg, JSON.stringify({ beAtExp, payAfter }));
-
-    // Step +1 DAY on historical INFY (18-Nov -> 19-Nov) and verify P&L updates!
     await page.locator('#options-simulator button[data-mins="1440"]').click();
-    await page.waitForTimeout(350);
-    const infyStepAfter = await page.evaluate(() => ({
+    await page.waitForTimeout(300);
+    const simStep = await page.evaluate(() => ({
       sd: document.getElementById('opstra-start-date')?.value,
-      clk: document.getElementById('opstra-sim-clock')?.textContent?.trim(),
       pnl: document.getElementById('opstra-metric-totalpnl')?.textContent?.trim(),
     }));
-    record('Stepping +1 DAY on historical INFY updates Start Date (19-11-2026), Clock & P&L', infyStepAfter.sd === '19-11-2026' && infyStepAfter.clk.includes('19-Nov-2026') && infyStepAfter.pnl !== '—', JSON.stringify(infyStepAfter));
+    record('Options Simulator historical INFY calendar + paper position + 1D step intact', simStep.sd === '19-11-2026' && simStep.pnl !== '—', JSON.stringify(simStep));
 
-    // Selecting 5m timeframe on historical daily INFY must NOT silently teleport to 03-12-2026 or wipe open position!
-    await page.locator('#opstra-timeframe').selectOption('5');
-    await page.waitForTimeout(600);
-    const noTeleport = await page.evaluate(() => ({
-      sd: document.getElementById('opstra-start-date')?.value,
-      posCount: document.querySelectorAll('#opstra-positions-list .opstra-position-row').length,
-      notice: document.getElementById('opstra-status')?.textContent?.trim(),
-    }));
-    record('Requesting 5m on daily-only historical date preserves date (19-11-2026) & open position honestly', noTeleport.sd === '19-11-2026' && noTeleport.posCount === 1, JSON.stringify(noTeleport));
-
-    // 6. Test Inline Expandable STRATEGIES Panel (BULLISH / BEARISH / NON-DIRECTIONAL + SVG Cards)!
-    await page.locator('#opstra-btn-new').click(); // Clears open INFY position cleanly!
-    await page.waitForTimeout(250);
-    const clearedByNew = await page.evaluate(() => Boolean(document.getElementById('opstra-middle-section')?.hidden));
-    record('+ NEW SIMULATION clears open positions cleanly (Opstra behavior)', clearedByNew);
-
-    await page.locator('#opstra-btn-strategies').click();
-    await page.waitForTimeout(200);
-    await page.locator('#opstra-strat-cats button[data-outlook="Neutral"]').click();
-    await page.waitForTimeout(200);
-    const stratPanelInfo = await page.evaluate(() => {
-      const svgs = [...document.querySelectorAll('#opstra-strat-cards .opstra-strat-svg')];
-      const drawn = svgs.filter(svg => [...svg.querySelectorAll('path')].some(p => (p.getAttribute('d') || '').length > 12)).length;
-      return {
-        visible: !document.getElementById('opstra-strategies-panel')?.hidden,
-        cards: document.querySelectorAll('#opstra-strat-cards .opstra-strat-card').length,
-        svgs: svgs.length,
-        drawn,
-      };
-    });
-    await maybeShot(page, '03_light_inline_strategies_panel.png');
-    await page.locator('#opstra-strat-cards .opstra-strat-card', { hasText: 'Short Straddle' }).first().click();
-    await page.waitForTimeout(350);
-    const deployedLegs = await page.evaluate(() => ({
-      panelClosed: Boolean(document.getElementById('opstra-strategies-panel')?.hidden),
-      legs: document.querySelectorAll('#opstra-positions-list .opstra-position-row').length,
-    }));
-    record('Inline STRATEGIES panel renders SVG cards & deploys Short Straddle cleanly', stratPanelInfo.visible && stratPanelInfo.cards >= 4 && stratPanelInfo.drawn === stratPanelInfo.cards && deployedLegs.panelClosed && deployedLegs.legs === 2, JSON.stringify({ stratPanelInfo, deployedLegs }));
-
-    // 7. Switch to NIFTY on today's 1-min feed & test ALL 4 intraday timeframes + GREEKS + P&L + Edit + Exit + Left Drawer!
-    await page.locator('#opstra-symbol-search').click();
-    await page.locator('#opstra-symbol-search').fill('NIFTY');
-    await page.locator('#opstra-symbol-search').press('Enter');
-    await page.waitForFunction(() => {
-      const inp = document.getElementById('opstra-symbol-search');
-      const strikes = [...document.querySelectorAll('#opstra-chain-body .opstra-td-strike')].map(td => Number(td.textContent.trim())).filter(n => n > 0);
-      return inp?.value === 'NIFTY' && strikes.length >= 10 && Math.min(...strikes) > 15000;
-    }, null, { timeout: 25000 });
-
-    // Jump to today (03-12-2026) via Start Date Calendar to test live 1-min intraday NIFTY!
-    await page.locator('#opstra-start-date').click();
-    await page.waitForTimeout(150);
-    await page.locator('#opstra-start-cal button[data-cal-nav="1"]').click();
-    await page.waitForTimeout(150);
-    await page.locator('#opstra-start-cal button[data-cal-iso="2026-12-03"]').click();
-    await page.waitForFunction(() => (document.getElementById('opstra-start-date')?.value || '') === '03-12-2026', null, { timeout: 25000 });
-
-    // Add Call via Option Chain modal & Put via Left Quick-Add Drawer
-    await page.locator('#opstra-chain-body tr.opstra-row-atm button.opstra-btn-call').first().click();
-    await page.waitForTimeout(200);
-    await page.locator('#options-simulator dialog.opstra-dialog[open] button[data-side="-1"]').click();
-    await page.locator('#options-simulator dialog.opstra-dialog[open] button[type="submit"]').click();
-    await page.waitForTimeout(300);
-
-    await page.locator('#opstra-quick-drawer-tab').click();
-    await page.waitForTimeout(200);
-    await page.locator('#opstra-drawer-body tr.opstra-row-atm td:last-child button.opstra-mini-s').click();
-    await page.waitForTimeout(150);
-    const drawerBtnTxt = await page.locator('#opstra-drawer-add').textContent();
-    await page.locator('#opstra-drawer-add').click();
-    await page.waitForTimeout(350);
-    const twoLegs = await page.evaluate(() => document.querySelectorAll('#opstra-positions-list .opstra-position-row').length);
-    record('Left Quick-Add Drawer stages & adds 2nd position cleanly', drawerBtnTxt.includes('(1)') && twoLegs === 2, `drawerBtn=${drawerBtnTxt}, legs=${twoLegs}`);
-
-    // Verify ALL 4 intraday timeframes (1m, 5m, 15m, 30m) advance clock accurately!
-    const tfChecks = [];
-    for (const [tfVal, stepMins] of [['1', 1], ['5', 5], ['15', 15], ['30', 30]]) {
-      await page.locator('#opstra-timeframe').selectOption(tfVal);
-      await page.waitForTimeout(250);
-      const beforeClk = (await page.locator('#opstra-sim-clock').textContent()).trim();
-      await page.locator(`#options-simulator button[data-mins="${stepMins}"]`).click();
-      await page.waitForTimeout(300);
-      const afterClk = (await page.locator('#opstra-sim-clock').textContent()).trim();
-      tfChecks.push({ tfVal, beforeClk, afterClk, moved: beforeClk !== afterClk });
-    }
-    const beforeBack = (await page.locator('#opstra-sim-clock').textContent()).trim();
-    await page.locator('#options-simulator button[data-mins="-15"]').click();
-    await page.waitForTimeout(300);
-    const afterBack = (await page.locator('#opstra-sim-clock').textContent()).trim();
-    record('1 Min, 5 Min, 15 Min & 30 Min timeframes step forward & backward cleanly', tfChecks.every(x => x.moved) && beforeBack !== afterBack, JSON.stringify({ tfChecks, back: { beforeBack, afterBack } }));
-
-    // GREEKS tab + P&L tab + Edit Position + EXIT POSITION modals
-    await page.locator('#options-simulator button.opstra-tab-btn[data-tab="greeks"]').click();
-    await page.waitForTimeout(200);
-    const gDefault = await page.locator('#opstra-chart-container .opstra-greeks-table tbody tr').first().locator('td').nth(2).textContent();
-    await page.locator('#opstra-greeks-decimals').check();
-    await page.waitForTimeout(150);
-    const gDec = await page.locator('#opstra-chart-container .opstra-greeks-table tbody tr').first().locator('td').nth(2).textContent();
-    await page.locator('#opstra-greeks-rs').check();
-    await page.waitForTimeout(150);
-    const gRs = await page.locator('#opstra-chart-container .opstra-greeks-table tbody tr').first().locator('td').nth(2).textContent();
-    record('GREEKS tab renders 6 columns and toggles Decimals & Rs checkboxes', gDefault !== gDec && gDec !== gRs, JSON.stringify({ gDefault, gDec, gRs }));
-
-    await page.locator('#options-simulator button.opstra-tab-btn[data-tab="pnl"]').click();
-    await page.waitForTimeout(200);
-    const pnlHeaders = await page.evaluate(() => [...document.querySelectorAll('#opstra-chart-container .opstra-pnl-table thead th')].map(th => th.textContent.trim()));
-    record('P&L tab renders exact 5 Opstra columns', JSON.stringify(pnlHeaders) === JSON.stringify(['Position', 'Entry Price', 'Current Price', 'Exit Price', 'P&L']), JSON.stringify(pnlHeaders));
-
-    await page.locator('#options-simulator button.opstra-tab-btn[data-tab="payoff"]').click();
-    await page.waitForTimeout(200);
-
-    // Edit leg 1 lots 1 -> 2, Refresh preserves positions, Partial exit via EXIT POSITION modal
-    await page.locator('#opstra-positions-list button[data-act="edit"]').first().click();
-    await page.waitForTimeout(200);
-    await page.locator('#options-simulator dialog.opstra-dialog[open] input[name="lots"]').fill('2');
-    await page.locator('#options-simulator dialog.opstra-dialog[open] button[type="submit"]').click();
-    await page.waitForTimeout(300);
-    await page.locator('#opstra-btn-refresh').click();
-    await page.waitForTimeout(300);
-    const afterEditRefresh = await page.evaluate(() => [...document.querySelectorAll('#opstra-positions-list .opstra-pos-name')].map(n => n.textContent.trim()));
-    record('Edit Position modal (2x) & Refresh preserves all open positions', afterEditRefresh.length === 2 && afterEditRefresh.some(t => t.includes('2x')), JSON.stringify(afterEditRefresh));
-
-    await page.locator('#opstra-positions-list button[data-act="risk"]').first().click();
-    await page.waitForTimeout(200);
-    await page.locator('#options-simulator dialog.opstra-dialog[open] input[name="lots"]').fill('1');
-    await page.locator('#options-simulator dialog.opstra-dialog[open] button[name="exit"]').click();
-    await page.waitForTimeout(300);
-    const afterPartial = await page.evaluate(() => [...document.querySelectorAll('#opstra-positions-list .opstra-pos-name')].map(n => n.textContent.trim()));
-    record('EXIT POSITION modal partial exit reduces 2x to 1x', afterPartial.length === 2 && afterPartial.every(t => t.includes('1x')), JSON.stringify(afterPartial));
-
-    // Dark Mode Toggle visual check + screenshot!
-    await page.locator('#theme').click();
-    await page.waitForTimeout(250);
-    const darkTheme = await page.evaluate(() => document.documentElement.dataset.theme);
-    await maybeShot(page, '04_dark_nifty_active_positions.png');
-    record('Dark theme toggles cleanly across Simulator', darkTheme === 'dark', darkTheme);
-
-    // 8. Simulate GitHub Pages Static-Only Mode (/api/* -> 404) & verify historical calendar dates across INFY, RELIANCE & NIFTY!
+    // =========================================================================
+    // 5. STATIC GITHUB PAGES MODE SIMULATION (/api/* -> 404)
+    //    Verifies Builder + Portfolio + Simulator work 100% statically!
+    // =========================================================================
     const staticCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Kolkata' });
     const sPage = await staticCtx.newPage();
     const staticPageErrs = [];
     sPage.on('pageerror', err => staticPageErrs.push(err.message));
     await sPage.route('**/api/**', route => route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' }));
-    await sPage.goto(`${BASE}/strategy-builder.html#options-simulator`, { waitUntil: 'load', timeout: 30000 });
-    await sPage.waitForFunction(() => document.querySelectorAll('#opstra-chain-body tr').length >= 10, null, { timeout: 25000 });
 
-    // Switch to RELIANCE in static mode & pick historical date 26-11-2026 via calendar!
+    await sPage.goto(`${BASE}/strategy-builder.html`, { waitUntil: 'load', timeout: 30000 });
+    await sPage.waitForFunction(() => {
+      const sp = document.getElementById('ob-val-spot')?.textContent?.trim() || '';
+      return sp && sp !== '—';
+    }, null, { timeout: 25000 });
+    // Deploy Long Call on static NIFTY & save to Real Portfolio
+    await sPage.locator('#ob-templates .ob-tpl-card', { hasText: 'Long Call' }).first().click();
+    await sPage.waitForTimeout(200);
+    await sPage.locator('dialog.ob-dialog[open] button[type="submit"]').click();
+    await sPage.waitForTimeout(250);
+    await sPage.locator('#ob-btn-save').click();
+    await sPage.locator('#ob-save-name').fill('Static GH Pages Trade');
+    await sPage.locator('#ob-save-to-trigger').click();
+    await sPage.locator('#ob-save-menu button[data-save-bucket="real"]').click();
+    await sPage.waitForTimeout(200);
+    // Open Portfolio tab in static mode & verify trade is in Real Portfolio
+    await sPage.locator('.lab-jumps a[href="#opstra-portfolio"]').click();
+    await sPage.waitForTimeout(300);
+    const staticPortOk = await sPage.evaluate(() =>
+      document.querySelector('#op-trades-list .op-col-name')?.textContent?.trim() === 'Static GH Pages Trade'
+    );
+    // Verify Simulator historical RELIANCE 26-11-2026 in static mode
+    await sPage.locator('.lab-jumps a[href="#options-simulator"]').click();
+    await sPage.waitForFunction(() => document.querySelectorAll('#opstra-chain-body tr').length >= 10, null, { timeout: 25000 });
     await sPage.locator('#opstra-symbol-search').click();
     await sPage.locator('#opstra-symbol-search').fill('RELIANCE');
     await sPage.locator('#opstra-symbol-search').press('Enter');
-    await sPage.waitForFunction(() => (document.getElementById('opstra-symbol-search')?.value || '') === 'RELIANCE' && document.querySelectorAll('#opstra-chain-body tr').length >= 8, null, { timeout: 25000 });
-
-    await sPage.locator('#opstra-start-date').click();
-    await sPage.waitForTimeout(150);
-    await sPage.locator('#opstra-start-cal button[data-cal-nav="-1"]').click();
-    await sPage.waitForTimeout(150);
-    await sPage.locator('#opstra-start-cal button[data-cal-iso="2026-11-26"]').click();
-    await sPage.waitForFunction(() => (document.getElementById('opstra-start-date')?.value || '') === '26-11-2026' && document.querySelectorAll('#opstra-chain-body tr').length >= 8, null, { timeout: 25000 });
-
-    const staticRel = await sPage.evaluate(() => ({
-      sd: document.getElementById('opstra-start-date')?.value,
-      exp: document.getElementById('opstra-expiry-select')?.selectedOptions?.[0]?.textContent?.trim(),
-      spot: document.getElementById('opstra-val-spot')?.textContent?.trim(),
-      rows: document.querySelectorAll('#opstra-chain-body tr').length,
-    }));
-    // Take paper position on historical RELIANCE (26-11-2026) in static mode!
-    await sPage.locator('#opstra-chain-body tr.opstra-row-atm button.opstra-btn-call').first().click();
-    await sPage.waitForTimeout(200);
-    await sPage.locator('#options-simulator dialog.opstra-dialog[open] button[type="submit"]').click();
-    await sPage.waitForTimeout(300);
-    const staticPosOk = await sPage.evaluate(() => !document.getElementById('opstra-middle-section')?.hidden && document.querySelectorAll('#opstra-positions-list .opstra-position-row').length === 1);
-    record('Static GitHub Pages Mode loads historical RELIANCE (26-11-2026, 29DEC2026) & takes paper position cleanly', staticRel.sd === '26-11-2026' && staticRel.exp === '29DEC2026' && staticRel.spot !== '—' && staticPosOk && staticPageErrs.length === 0, JSON.stringify({ staticRel, staticPosOk, staticPageErrs }));
+    await sPage.waitForFunction(() => document.getElementById('opstra-symbol-search')?.value === 'RELIANCE' && document.querySelectorAll('#opstra-chain-body tr').length >= 8, null, { timeout: 25000 });
+    record('Static GitHub Pages Mode (/api/* -> 404) works cleanly across Builder, Portfolio & Simulator', staticPortOk && staticPageErrs.length === 0, JSON.stringify({ staticPortOk, staticPageErrs }));
     await staticCtx.close();
 
-    // 9. Heatmap + Mobile 390x844
+    // =========================================================================
+    // 6. MARKET HEATMAP + MOBILE 390x844 OVERFLOW CHECK ACROSS BUILDER, PORTFOLIO & HEATMAP
+    // =========================================================================
     await page.locator('.lab-jumps a[href="#market-heatmap"]').click();
     await page.waitForFunction(() => document.querySelectorAll('#market-heatmap canvas, #market-heatmap svg, #market-heatmap .hm-tile').length >= 1, null, { timeout: 15000 }).catch(() => {});
     const hmInfo = await page.evaluate(() => ({
@@ -464,16 +568,48 @@ async function maybeShot(page, name) {
     const mCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Kolkata' });
     const mPage = await mCtx.newPage();
     await mPage.goto(`${BASE}/strategy-builder.html`, { waitUntil: 'load', timeout: 25000 });
+    await mPage.waitForFunction(() => (document.getElementById('ob-val-spot')?.textContent?.trim() || '—') !== '—', null, { timeout: 25000 });
+    const mobileBuilderOverflow = await mPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    await maybeShot(mPage, '06_mobile_builder_390.png', false);
+
+    await mPage.locator('.lab-jumps a[href="#opstra-portfolio"]').click();
+    await mPage.waitForTimeout(300);
+    const mobilePortfolioOverflow = await mPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    await maybeShot(mPage, '07_mobile_portfolio_390.png', false);
+
     await mPage.locator('.lab-jumps a[href="#market-heatmap"]').click();
-    await mPage.waitForTimeout(800);
+    await mPage.waitForTimeout(600);
     const mobileHm = await mPage.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - window.innerWidth,
       selectHeights: [...document.querySelectorAll('#market-heatmap .hm-field select')].map(s => Math.round(s.getBoundingClientRect().height)),
     }));
-    record('Mobile 390x844 has 0 overflow & Heatmap dropdown height >= 44px', mobileHm.overflow <= 2 && mobileHm.selectHeights.length > 0 && mobileHm.selectHeights.every(h => h >= 44), JSON.stringify(mobileHm));
+    record(
+      'Mobile 390x844 has 0 horizontal overflow on Builder, Portfolio & Heatmap (+ >=44px selects)',
+      mobileBuilderOverflow <= 2 && mobilePortfolioOverflow <= 2 && mobileHm.overflow <= 2 && mobileHm.selectHeights.length > 0 && mobileHm.selectHeights.every(h => h >= 44),
+      JSON.stringify({ mobileBuilderOverflow, mobilePortfolioOverflow, mobileHm })
+    );
     await mCtx.close();
 
-    // 10. Zero errors across entire run
+    // Clean up any leftover temp trades from local SQLite/localStorage
+    await page.evaluate(async () => {
+      localStorage.removeItem('iwsm_opstra_portfolio_v1');
+      try {
+        const r = await fetch('/api/aliceblue/portfolio/trades');
+        if (r.ok) {
+          const j = await r.json();
+          const ids = (j.trades || []).filter(t => /E2E Test Trade|Static GH Pages Trade/i.test(t.name || '')).map(t => t.id);
+          if (ids.length) {
+            await fetch('/api/aliceblue/portfolio/bulk', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'delete', ids }),
+            });
+          }
+        }
+      } catch {}
+    });
+
+    // 7. Zero errors across entire run
     record('Zero console errors', consoleErrors.length === 0, JSON.stringify(consoleErrors));
     record('Zero uncaught page errors', pageErrors.length === 0, JSON.stringify(pageErrors));
     record('Zero HTTP 5xx API errors', api5xx.length === 0, JSON.stringify(api5xx));

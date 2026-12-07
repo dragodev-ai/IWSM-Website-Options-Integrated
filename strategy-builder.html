@@ -31,20 +31,24 @@
   <link rel="stylesheet" href="css/strategy-builder.css?v=reference-3">
   <script src="js/strategy-engine.js?v=20261203-audit" defer></script>
   <script src="js/strategy-records.js?v=research-1" defer></script>
-  <script src="js/strategy-builder.js?v=20261203-audit" defer></script>
+  <script src="js/strategy-research-engine.js?v=research-1" defer></script>
+  <script src="js/options-paper-chart.js?v=20261203-opstra-exact" defer></script>
+  <script src="js/opstra-market-feed.js?v=20261207-opstra-bp1" defer></script>
+  <script src="js/opstra-portfolio-store.js?v=20261207-opstra-bp1" defer></script>
+  <script src="js/opstra-builder.js?v=20261207-opstra-bp1" defer></script>
+  <script src="js/opstra-portfolio.js?v=20261207-opstra-bp1" defer></script>
   <link rel="stylesheet" href="css/strategy-terminal.css?v=finstack-1">
   <link rel="stylesheet" href="css/strategy-history.css?v=history-3">
   <script src="js/vendor/xlsx.full.min.js" defer></script>
   <script src="js/strategy-history-engine.js?v=leg-iv-1" defer></script>
   <script src="js/nse-history-sample.js?v=history-3" defer></script>
-  <script src="js/strategy-history-ui.js?v=sec-20261121" defer></script>
+  <script src="js/strategy-history-ui.js?v=20261207-opstra-bp1" defer></script>
   <link rel="stylesheet" href="css/strategy-brand-theme.css?v=20261203-audit">
   <link rel="stylesheet" href="css/strategy-research.css?v=history-2">
   <link rel="stylesheet" href="css/strategy-tools.css?v=research-1">
-  <script src="js/strategy-research-engine.js?v=research-1" defer></script>
   <script src="js/strategy-workspace-tools.js?v=audit-20261117" defer></script>
   <script src="js/strategy-research-ui.js?v=history-2" defer></script>
-  <script src="js/strategy-tools-ui.js?v=calendar-4" defer></script>
+  <script src="js/strategy-tools-ui.js?v=20261207-opstra-bp1" defer></script>
   <style>
     #advanced-research .research-table-scroll {
       max-height: 440px;
@@ -66,7 +70,7 @@
   <script src="js/strategy-advanced-ui.js?v=rea-1" defer></script>
   <script src="js/local-archive-ui.js?v=sec-20261121" defer></script>
   <link rel="stylesheet" href="css/strategy-simple.css?v=calendar-4">
-  <script src="js/strategy-simple.js?v=lab-4" defer></script>
+  <script src="js/strategy-simple.js?v=20261207-opstra-bp1" defer></script>
   <script src="js/replay-journal.js?v=1" defer></script>
   <link rel="stylesheet" href="css/mobile-refinements.css?v=mobile-quality-1">
   <link rel="stylesheet" href="css/collaboration-credit.css?v=1">
@@ -79,7 +83,6 @@
   <script defer src="js/options-paper-execution.js?v=20261203-audit"></script>
   <script defer src="js/options-paper-analysis.js?v=20261203-opstra-exact3"></script>
   <script defer src="js/options-paper-templates.js?v=20261203-audit"></script>
-  <script defer src="js/options-paper-chart.js?v=20261203-opstra-exact"></script>
   <script src="js/options-study-store.js?v=1" defer></script>
   <script src="js/simulator-catalogue.js?v=20261114-r3" defer></script>
   <script src="js/simulator-playback-state.js?v=20261203-opstra-exact" defer></script>
@@ -97,6 +100,8 @@
   <link rel="stylesheet" href="css/device-layout.css?v=20261119-allscreen">
   <link rel="stylesheet" href="css/simulator-reference.css?v=20261203-opstra-exact">
   <link rel="stylesheet" href="css/responsive-polish.css?v=20261119-allscreen">
+  <link rel="stylesheet" href="css/opstra-builder.css?v=20261207-opstra-bp1">
+  <link rel="stylesheet" href="css/opstra-portfolio.css?v=20261207-opstra-bp1">
 </head>
 
 <body class="iwsm-lab"><a class="skip" href="#workspace">Skip to strategy builder</a>
@@ -113,250 +118,19 @@
         type="button">Switch to dark mode</button></nav>
   </header>
   <main id="workspace">
-    <section class="terminal-title">
-      <h1>Options Strategy Builder</h1><strong id="mode-label">Illustrative inputs · model calculations</strong>
+    <section class="terminal-title" id="lab-terminal-title">
+      <h1 id="lab-main-heading">Options Strategy Builder</h1><strong id="mode-label">Live &amp; verified market analytics</strong>
     </section>
     <nav class="lab-jumps" aria-label="Strategy workspace"><a href="#builder-start">Builder</a><a
-        href="#options-simulator">Simulator</a><a href="#historical-lab">Backtest</a><a
-        href="#strategy-comparison">Compare</a><a href="#options-research">Research</a><a
-        href="#strategy-tools">Screener &amp; Portfolio</a><a href="#market-heatmap">HEATMAP</a></nav>
+        href="#opstra-portfolio">Portfolio</a><a href="#options-simulator">Simulator</a><a
+        href="#historical-lab">Backtest</a><a href="#strategy-comparison">Compare</a><a
+        href="#options-research">Research</a><a href="#strategy-tools">Screener</a><a
+        href="#market-heatmap">HEATMAP</a></nav>
 
     <div id="status" role="status" class="notice" hidden></div>
 
-    <section class="panel builder-panel" id="builder-start" aria-label="Strategy setup">
-      <div class="market-snapshot">
-        <div class="reference-select"><input id="symbol" aria-label="Select Index or Stock" form="market-form"
-            value="NIFTY example" maxlength="40" list="reference-names" required><datalist id="reference-names">
-            <option value="NIFTY example">
-            <option value="NIFTY BANK example">
-            <option value="RELIANCE example">
-          </datalist><span>Select Index/Stock · editable reference</span><span id="valuation-asof"></span></div>
-        <div class="quote-strip" aria-label="Market assumptions"><span class="quote-chip chip-spot">Spot Price: <b
-              id="snapshot-spot"></b></span><span class="quote-chip chip-future"
-            title="A futures quote is not connected">Futures Price: —</span><span class="quote-chip chip-lot">Lot Size:
-            <b id="snapshot-lot"></b></span><span class="quote-chip chip-iv">IV: <b id="snapshot-iv"></b></span><span
-            class="quote-chip chip-percentile" title="Historical IV percentile is not available">IV Percentile:
-            —</span><button type="button" id="edit-assumptions">EDIT ASSUMPTIONS</button><span
-            class="quote-chip chip-dte">DTE: <b id="snapshot-dte"></b></span></div><label
-          class="payoff-date-label">Payoff date<input id="payoff-date" type="date" required><span>Select Pay-off Date ·
-            model scenario</span></label>
-      </div>
-      <details class="market-panel" id="assumptions">
-        <summary>Edit market assumptions</summary>
-        <div class="panel-heading">
-          <h2 id="market-heading">Market assumptions</h2><span class="muted">Enter your own values</span>
-        </div>
-        <form id="market-form" class="market-fields">
-          <label>Model valuation date<input id="model-valuation-date" type="date" min="1900-01-01" max="2199-01-01"
-              required></label><label>Reference price<input id="spot" type="number" min="1" max="10000000" step="any"
-              value="23000" required></label><label>Units per lot<input id="lotSize" type="number" min="1" max="1000000"
-              step="1" value="65" required></label><label>Days to expiry<input id="days" type="number" min="1"
-              max="1095" value="14" required></label><label>IV (%)<input id="iv" type="number" min="0.1" max="300"
-              step="any" value="15" required></label><label>Strike step<input id="step" type="number" min="1"
-              max="10000" value="100" required></label><label>Rate (%)<input id="rate" type="number" min="-10" max="100"
-              step="any" value="6" required></label><label>Dividend (%)<input id="dividend" type="number" min="0"
-              max="100" step="any" value="0" required></label><label>Currency<select id="currency">
-              <option>INR</option>
-              <option>USD</option>
-              <option>EUR</option>
-              <option>GBP</option>
-            </select></label><button class="primary" type="submit">Apply assumptions</button>
-          <p class="fine">Changing valuation date clears current model positions. Reference prices remain manual until
-            you apply verified historical data.</p>
-        </form>
-        <p class="fine">Lot size and expiry are example inputs. Verify contract specifications with your exchange.
-          Applying assumptions keeps existing strikes and entry premiums.</p>
-      </details>
-      <section class="template-panel" aria-labelledby="templates-heading">
-        <h2 id="templates-heading" class="sr-only">Choose a strategy structure</h2>
-        <div id="outlooks" role="group" aria-label="Strategy outlook"><button type="button" data-outlook="Bullish"
-            aria-pressed="true" class="selected">BULLISH</button><button type="button" data-outlook="Bearish"
-            aria-pressed="false">BEARISH</button><button type="button" data-outlook="Neutral"
-            aria-pressed="false">NON-DIRECTIONAL</button><button type="button" data-outlook="All"
-            aria-pressed="false">ALL STRUCTURES</button></div>
-        <div>
-          <div id="templates" class="templates"></div>
-          <p class="template-hint">Select a structure to load editable, model-priced positions.</p>
-        </div>
-      </section>
-      <form id="leg-form" class="leg-form"><label class="entry-segment"><select id="segment" aria-label="Segment">
-            <option value="Options">Options</option>
-            <option value="Futures">Futures</option>
-          </select><span>Select Segment</span></label><label class="entry-expiry"><input id="expiry-date" type="date"
-            required><span>Select Expiry · user-defined date</span></label><label id="option-type-label"
-          class="entry-option"><select id="type" aria-label="Option type">
-            <option value="CE">Call option</option>
-            <option value="PE">Put option</option>
-            <option value="FUT" hidden>Future</option>
-          </select><span>Option Type</span></label><label id="strike-label" class="entry-strike"><input id="strike"
-            type="number" min="1" max="10000000" value="23000" step="any" required><span>Strike Price</span></label>
-        <fieldset class="direction-radio">
-          <legend class="sr-only">Direction</legend><label><input type="radio" name="direction" value="1" checked>
-            Buy</label><label><input type="radio" name="direction" value="-1"> Sell</label><select id="side"
-            aria-label="Direction" hidden>
-            <option value="1">Buy</option>
-            <option value="-1">Sell</option>
-          </select>
-        </fieldset><label class="quantity-label">Lot Qty.<span class="quantity-stepper"><button type="button"
-              id="lots-minus" aria-label="Decrease lots">−</button><input id="lots" aria-label="Lot quantity"
-              type="number" min="1" max="100" value="1" required><button type="button" id="lots-plus"
-              aria-label="Increase lots">+</button></span></label><label class="entry-premium"><span
-            id="entry-price-label">Entry Price</span><input id="premium" type="number" min="0" max="10000000" step="any"
-            value="300" required></label><input id="leg-days" aria-label="Expiry in days" type="number" min="1"
-          max="1460" value="14" hidden required><button type="button" id="model-price">USE MODEL PRICE</button><button
-          class="primary add-position" type="submit">ADD POSITION</button>
-      </form>
-      <p class="entry-note">Example contract inputs · prices and Greeks are theoretical. Dates and units per lot are
-        editable; verify exchange specifications.</p>
-    </section>
-    <details class="panel chain-panel" id="chain">
-      <summary>Option Chain <span class="chain-badge">MODEL DATA</span></summary>
-      <div class="chain-toolbar"><span id="chain-expiry" class="expiry-tag"></span><span class="muted">User-defined
-          expiry</span>
-        <div role="group" aria-label="Strike range"><button type="button" data-range="10" aria-pressed="true">NEAR
-            STRIKES</button><button type="button" data-range="30" aria-pressed="false">ALL MODEL STRIKES</button></div>
-      </div>
-      <p class="fine chain-explanation">IV and probabilities are model assumptions. Blue/orange prices are calculated
-        premiums, not LTP. OI is unavailable (—). Buy/Sell adds a model position.</p>
-      <p class="chain-scroll-hint">Swipe or scroll horizontally to view strike prices, actions and puts →</p>
-      <div class="table-scroll chain-scroll" tabindex="0" aria-label="Theoretical call and put option chain">
-        <table>
-          <thead>
-            <tr>
-              <th>Call ITM %<small>model</small></th>
-              <th>Call IV<small>assumed %</small></th>
-              <th>Call Delta<small>model %</small></th>
-              <th>Call OI</th>
-              <th>Call Price<small>model</small></th>
-              <th>Strike Price</th>
-              <th>Put Price<small>model</small></th>
-              <th>Put OI</th>
-              <th>Put Delta<small>model %</small></th>
-              <th>Put IV<small>assumed %</small></th>
-              <th>Put ITM %<small>model</small></th>
-            </tr>
-          </thead>
-          <tbody id="chain-rows"></tbody>
-        </table>
-      </div>
-    </details>
-    <div class="workspace-grid">
-      <section class="panel positions-panel" aria-labelledby="positions-heading">
-        <div class="panel-heading">
-          <h2 id="positions-heading">Strategy positions <span id="leg-count" class="count">0</span></h2><button
-            type="button" id="reset">Clear positions</button>
-        </div>
-
-        <div class="table-scroll" tabindex="0" aria-label="Editable strategy positions">
-          <table class="positions-table">
-            <thead>
-              <tr>
-                <th>Use</th>
-                <th>Side</th>
-                <th>Type</th>
-                <th>Strike</th>
-                <th>Entry</th>
-                <th>IV override (%)</th>
-                <th>Lots</th>
-                <th>Days</th>
-                <th>Remove</th>
-              </tr>
-            </thead>
-            <tbody id="legs"></tbody>
-          </table>
-        </div>
-        <p class="fine">IV override is optional. Leave it blank to inherit global IV; scenario shifts apply to the
-          selected IV for each position.</p>
-        <p id="empty" class="empty" hidden>Add a position or select a template to begin.</p>
-        <div class="metrics" id="metrics"></div>
-        <div class="save-area"><label>Strategy name<input id="strategy-name" maxlength="70"
-              value="My learning strategy"></label><label>Notes<textarea id="notes" maxlength="2000"
-              placeholder="Your market view, entry logic and risk notes"></textarea></label>
-          <div class="button-row"><button class="primary" id="save" type="button">Save in this browser</button><button
-              id="export-json" type="button">Export strategy</button><label class="file-button">Import strategy<input
-                id="import-json" type="file" accept=".json,application/json"></label></div><label>Saved
-            strategies<select id="saved">
-              <option value="">Select a saved strategy</option>
-            </select></label>
-          <div class="button-row"><button id="load" type="button">Load selected</button><button id="delete"
-              type="button">Delete selected</button></div>
-          <p class="fine">Saved locally on this device. Export a copy for backup; private browsing or clearing browser
-            data can remove saved strategies.</p>
-        </div>
-      </section>
-      <section class="analysis-column" aria-label="Strategy analysis">
-        <div class="analysis-tabs" role="tablist" aria-label="Analysis view"><button type="button" id="tab-payoff"
-            role="tab" aria-selected="true" aria-controls="analysis-payoff" data-analysis="payoff">PAYOFF
-            CHART</button><button type="button" id="tab-greeks" role="tab" aria-selected="false" tabindex="-1"
-            aria-controls="analysis-greeks" data-analysis="greeks">GREEKS</button><button type="button" id="tab-pnl"
-            role="tab" aria-selected="false" tabindex="-1" aria-controls="analysis-pnl"
-            data-analysis="pnl">P&amp;L</button></div>
-        <section class="panel chart-panel" id="analysis-payoff" role="tabpanel" aria-labelledby="tab-payoff">
-          <div class="panel-heading">
-            <h2>PAYOFF CHART</h2><button id="export-csv" type="button">Export P&L CSV</button>
-          </div>
-          <div class="chart-legend"><span><i class="line expiry"></i> At common / earliest expiry</span><span><i
-                class="line scenario"></i> Model scenario</span></div>
-          <div id="payoff-chart" class="chart"></div>
-          <p class="fine" id="chart-caption"></p>
-          <div class="scenario-fields"><label>Reference price change <output id="spot-output">0%</output><input
-                id="spot-shift" type="range" min="-20" max="20" step="0.5" value="0"></label><label>IV change
-              (percentage points) <output id="iv-output">0</output><input id="iv-shift" type="range" min="-10" max="20"
-                step="0.5" value="0"></label><label>Days elapsed <output id="days-output">0</output><input id="elapsed"
-                type="range" min="0" max="14" value="0"></label></div><button id="reset-scenario" type="button">Reset
-            scenario</button>
-          <div id="scenario-result" class="scenario-result"></div>
-        </section>
-        <section class="panel" id="analysis-greeks" role="tabpanel" aria-labelledby="tab-greeks" hidden>
-          <div class="panel-heading">
-            <h2>Position Greeks</h2><span class="muted">Model sensitivities</span>
-          </div>
-          <div id="greeks" class="greeks"></div>
-          <div class="table-scroll" tabindex="0" aria-label="Per-position model profit and loss and Greeks">
-            <table>
-              <thead>
-                <tr>
-                  <th>Contract</th>
-                  <th>Expiry</th>
-                  <th>Signed units</th>
-                  <th>Entry</th>
-                  <th>Model value</th>
-                  <th>Model P&amp;L</th>
-                  <th>Delta</th>
-                  <th>Gamma</th>
-                  <th>Theta / day</th>
-                  <th>Vega / pp</th>
-                  <th>Rho / pp</th>
-                </tr>
-              </thead>
-              <tbody id="position-breakdown"></tbody>
-            </table>
-          </div>
-          <p class="fine">Position totals include lots and units per lot. Delta: per 1 reference-price unit; gamma:
-            delta change per unit; theta: per calendar day; vega and rho: per 1 percentage-point change. Model
-            estimates, not guaranteed price changes.</p>
-        </section>
-        <section class="panel" id="analysis-pnl" role="tabpanel" aria-labelledby="tab-pnl" hidden>
-          <h2>Scenario P&L table</h2>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Reference price</th>
-                  <th>At first expiry</th>
-                  <th>Model scenario</th>
-                </tr>
-              </thead>
-              <tbody id="pnl-table"></tbody>
-            </table>
-          </div>
-          <h3>Spot × implied volatility</h3>
-          <div class="table-scroll" tabindex="0" aria-label="Spot and volatility scenario grid">
-            <table id="scenario-grid" class="scenario-grid"></table>
-          </div>
-        </section>
-      </section>
-    </div>
+    <section id="builder-start" class="ob-shell lab-view" aria-label="Options Strategy Builder"></section>
+    <section id="opstra-portfolio" class="op-shell lab-view" aria-label="Options Portfolio" hidden></section>
 
     <section class="panel comparison-panel" id="strategy-comparison" aria-labelledby="comparison-heading">
       <div class="panel-heading">

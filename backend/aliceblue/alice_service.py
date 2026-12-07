@@ -1030,6 +1030,11 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
         install_heatmap(app, db_path=str(Path(db).with_name('heatmap-store.sqlite3')), transport=transport)
     except Exception as _hm_exc:
         log_event('warning', 'heatmap_init_skipped', error=str(_hm_exc))
+    try:
+        from portfolio_store import install_portfolio
+        install_portfolio(app, db_path=str(Path(db).with_name('opstra-portfolio.sqlite3')), prefix=PREFIX)
+    except Exception as _pf_exc:
+        log_event('warning', 'portfolio_init_skipped', error=str(_pf_exc))
     log_event(
         'info',
         'market_data_service_initialized',

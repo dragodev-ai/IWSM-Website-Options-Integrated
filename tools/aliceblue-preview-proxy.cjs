@@ -22,6 +22,9 @@ const allowed = new Set([
   'recorder/status',
   'recorder/configure',
   'underlying-candles',
+  'portfolio/trades',
+  'portfolio/save',
+  'portfolio/bulk',
 ]);
 
 const HOP_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer']);
@@ -48,7 +51,7 @@ function loopbackCorsHeaders(req) {
   return {};
 }
 
-function readRequestBody(req, maxBytes = 8192) {
+function readRequestBody(req, maxBytes = 65536) {
   return new Promise((resolve, reject) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return resolve(Buffer.alloc(0));
     const chunks = [];
