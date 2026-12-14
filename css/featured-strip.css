@@ -1,6 +1,6 @@
 /* Official brand artwork shown in full color at rest, with a restrained hover lift. */
 .featured-strip{padding:46px 0 42px;background:#f0f7f3;border-block:1px solid #dceae1;color:#152a22;isolation:isolate}
-.featured-strip-heading{text-align:center;margin:0 0 26px;font:700 12px/1.6 var(--font-body,Inter,sans-serif);letter-spacing:.18em;text-transform:uppercase;color:#52695d}
+.featured-strip-heading{text-align:center;margin:0 0 26px;font:700 12px/1.6 var(--font-body,Inter,sans-serif);letter-spacing:.18em;text-transform:uppercase;color:#2c473b}
 .featured-logos{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;gap:14px 24px;list-style:none;padding:0;margin:0}
 .featured-logos li{min-width:0}
 .featured-mark{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;min-height:102px;padding:10px 12px;color:inherit;text-decoration:none;border-radius:12px}
@@ -11,13 +11,13 @@
 .featured-mark[data-brand=taxila] .featured-art img{max-width:138px}
 
 .featured-mark[data-brand=nse] .featured-art img{max-height:62px}
-.featured-name{font:500 11px/1.5 var(--font-body,Inter,sans-serif);color:#52695d;text-align:center;transition:color .25s ease}
+.featured-name{font:600 11.5px/1.5 var(--font-body,Inter,sans-serif);color:#2c473b;text-align:center;transition:color .25s ease}
 .featured-mark:is(:hover,:focus-visible) .featured-art{filter:drop-shadow(0 0 9px rgba(18,103,68,.24));opacity:1;transform:translateY(-2px);mix-blend-mode:normal}
 .featured-mark:is(:hover,:focus-visible)::before{opacity:1}
 .featured-mark:is(:hover,:focus-visible) .featured-name{color:#126744}
 .featured-mark:focus-visible{outline:2px solid #126744;outline-offset:3px}
 [data-theme=dark] .featured-strip,html:not([data-theme=light]) .featured-strip{background:#0b1628;border-color:#253e5b;color:#eef5ff}
-[data-theme=dark] .featured-strip-heading,html:not([data-theme=light]) .featured-strip-heading,[data-theme=dark] .featured-name,html:not([data-theme=light]) .featured-name{color:#aebfd2}
+[data-theme=dark] .featured-strip-heading,html:not([data-theme=light]) .featured-strip-heading,[data-theme=dark] .featured-name,html:not([data-theme=light]) .featured-name{color:#c9d8e8}
 [data-theme=dark] .featured-art,html:not([data-theme=light]) .featured-art{filter:none;mix-blend-mode:normal;opacity:1}
 [data-theme=dark] .featured-mark::before,html:not([data-theme=light]) .featured-mark::before{background:rgba(104,168,255,.08);box-shadow:0 0 28px rgba(104,168,255,.22)}
 [data-theme=dark] .featured-mark:is(:hover,:focus-visible) .featured-art,html:not([data-theme=light]) .featured-mark:is(:hover,:focus-visible) .featured-art{filter:drop-shadow(0 0 10px rgba(104,168,255,.4));opacity:1;mix-blend-mode:normal}

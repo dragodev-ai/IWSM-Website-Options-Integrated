@@ -17,6 +17,7 @@
   box-shadow: 0 24px 60px -15px rgba(0, 0, 0, 0.7), 0 0 35px -5px rgba(16, 185, 129, 0.12);
   padding: clamp(28px, 4.5vw, 48px);
   overflow: hidden;
+  contain: paint;
   transition: border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
@@ -108,13 +109,14 @@
 
 .eligibility-subtitle {
   font-size: clamp(0.98rem, 1.25vw, 1.12rem);
-  line-height: 1.65;
-  color: #94a3b8;
-  max-width: 68ch;
+  line-height: 1.7;
+  color: #cbd5e1;
+  max-width: 66ch;
+  text-wrap: pretty;
 }
 
 [data-theme='light'] .eligibility-subtitle {
-  color: #475569;
+  color: #33483f;
 }
 
 /* Interactive Pill Tabs */
@@ -360,12 +362,12 @@
 }
 
 .persona-counselor-hint {
-  font-size: 0.84rem;
-  color: #94a3b8;
+  font-size: 0.85rem;
+  color: #cbd5e1;
 }
 
 [data-theme='light'] .persona-counselor-hint {
-  color: #64748b;
+  color: #2f463c;
 }
 
 /* Right Persona Visual Showcase */

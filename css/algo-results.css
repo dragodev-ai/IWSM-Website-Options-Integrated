@@ -48,8 +48,15 @@
   border-top: 0;
   color: var(--ar-text);
   min-width: 0;
+  max-width: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
+}
+
+.algo-results > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Light Mode Tokens — IWSM Institutional Mint & Forest Emerald (#126744) */
@@ -383,6 +390,8 @@
   border-radius: 18px;
   padding: 26px 28px;
   box-shadow: var(--ar-shadow);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ar-specs-card {
@@ -709,6 +718,8 @@
   border: 1px solid var(--ar-border);
   border-radius: 14px;
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ar-trades-details summary {
@@ -744,6 +755,9 @@
   overflow-x: auto;
   border-top: 1px solid var(--ar-border);
   max-height: 440px;
+  max-width: 100%;
+  min-width: 0;
+  -webkit-overflow-scrolling: touch;
 }
 
 .ar-table-scroll table {
