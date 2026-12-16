@@ -190,9 +190,11 @@
 
     const isGithubPages = /\.github\.io$/i.test(root.location?.hostname || '');
     const isFile = root.location?.protocol === 'file:';
-    let apiBase = '';
+    let apiBase = root.IWSMLiveSync?.getApiBase?.() || '';
     let apiProbePromise = null;
     let usingStaticBundle = false;
+    let httpInFlight = false;
+    const isStaticOnly = () => isGithubPages && !apiBase && !(root.IWSMLiveSync?.hasLiveBackend?.());
     let prefs = loadPrefs();
     let watchlist = loadWatchlist();
     let universesList = [];
@@ -709,13 +711,13 @@
           : currentStatus.feedState || 'MARKET_CLOSED';
 
       pill.dataset.state = state;
-      const connLabel = isGithubPages || usingStaticBundle
+      const connLabel = usingStaticBundle || isStaticOnly()
         ? 'Verified Exchange Snapshot'
         : wsConnected
-          ? 'WS Live'
-          : 'HTTP Poll';
+          ? 'WS Live (1s)'
+          : 'HTTP Live (1s)';
 
-      const badgeWord = isGithubPages || usingStaticBundle
+      const badgeWord = usingStaticBundle || isStaticOnly()
         ? 'MARKET SNAPSHOT'
         : state === 'LIVE'
           ? 'LIVE'
@@ -728,6 +730,13 @@
       const ts = currentStatus.exchangeTimestamp || currentStatus.lastSyncAt || '—';
       txt.textContent = `${badgeWord} · ${connLabel} · ${ts}`;
       meta.textContent = `${currentStatus.provider || 'NSE Exchange Feed'} · ${currentStatus.delayLabel || ''}`;
+      if (root.IWSMLiveSync?.reportUpdate && !host.hidden) {
+        root.IWSMLiveSync.reportUpdate({
+          source: usingStaticBundle ? 'Heatmap Snapshot' : (wsConnected ? 'Exchange WebSocket (1s)' : 'Live Heatmap Feed'),
+          quoteStamp: ts !== '—' ? ts : (currentStatus.market?.dateIST || ''),
+          live: !usingStaticBundle && (wsConnected || state === 'LIVE'),
+        });
+      }
     }
 
     function buildTooltipHtml(params) {
@@ -1092,6 +1101,14 @@
     }
 
     async function probeLocalHeatmapBackend() {
+      if (root.IWSMLiveSync?.probeBackend) {
+        const res = await root.IWSMLiveSync.probeBackend(false);
+        if (res?.connected) {
+          apiBase = res.apiBase || '';
+          usingStaticBundle = false;
+          return apiBase || root.location?.origin || 'same-origin';
+        }
+      }
       if (apiBase) return apiBase;
       if (isGithubPages || root.location?.protocol === 'https:') return '';
       if (apiProbePromise) return apiProbePromise;
@@ -1149,7 +1166,10 @@
     }
 
     async function fetchHeatmapJson(path, init) {
-      if (isGithubPages) {
+      if (root.IWSMLiveSync?.getCustomApiBase?.() && !apiBase) {
+        await probeLocalHeatmapBackend();
+      }
+      if (isStaticOnly()) {
         return fetchStaticFallback(path);
       }
       if (isFile && !apiBase) {
@@ -1198,7 +1218,7 @@
       if (!isFile) {
         try {
           if (path.startsWith('universes')) {
-            const r = await fetch('assets/heatmap-cache/universes.json');
+            const r = await fetch('assets/heatmap-cache/universes.json?v=20261216-live1s');
             if (r.ok) {
               usingStaticBundle = true;
               return await r.json();
@@ -1206,7 +1226,7 @@
           } else if (path.startsWith('securities')) {
             const u = new URL(path, 'https://iwsm.local').searchParams.get('universe') || 'NIFTY 50';
             const slug = u.replace(/[^A-Za-z0-9]+/g, '_');
-            const r = await fetch(`assets/heatmap-cache/universe-${slug}.json`);
+            const r = await fetch(`assets/heatmap-cache/universe-${slug}.json?v=20261216-live1s`);
             if (r.ok) {
               usingStaticBundle = true;
               return await r.json();
@@ -1255,9 +1275,19 @@
       } else {
         renderStatusPill();
       }
+      if (root.IWSMLiveSync?.reportUpdate) {
+        root.IWSMLiveSync.reportUpdate({
+          source: 'Exchange WebSocket (1s)',
+          quoteStamp: deltaPayload.exchangeTimestamp || currentStatus?.exchangeTimestamp || '',
+          live: true,
+          tick: changedCount > 0,
+        });
+      }
     }
 
     async function loadUniverseHttp(universeId, forceRefresh = false) {
+      if (httpInFlight && !forceRefresh) return;
+      httpInFlight = true;
       if (allUniverseSecurities.size === 0) {
         el('overlay').hidden = false;
         el('overlay-title').textContent = `Loading ${universeId}…`;
@@ -1265,7 +1295,7 @@
         el('overlay-retry').hidden = true;
       }
       try {
-        if (forceRefresh && !isGithubPages) {
+        if (forceRefresh && !isStaticOnly()) {
           await fetchHeatmapJson(`quotes?universe=${encodeURIComponent(universeId)}&force=true`);
         }
         const data = await fetchHeatmapJson(`securities?universe=${encodeURIComponent(universeId)}`);
@@ -1282,6 +1312,8 @@
           currentStatus.isStale = true;
           renderStatusPill();
         }
+      } finally {
+        httpInFlight = false;
       }
     }
 
@@ -1294,16 +1326,16 @@
 
     function startFallbackPolling() {
       stopPolling();
-      if (isGithubPages) return;
+      if (isStaticOnly() || root.IWSMLiveSync?.register) return;
       pollTimer = setInterval(() => {
         if (!host.hidden && !document.hidden && !wsConnected) {
           loadUniverseHttp(prefs.universe, false);
         }
-      }, 12000);
+      }, 1000);
     }
 
     async function connectWebSocket() {
-      if (isGithubPages) {
+      if (isStaticOnly()) {
         loadUniverseHttp(prefs.universe, false);
         return;
       }
@@ -1510,28 +1542,41 @@
 
         el('dlg-open-sim').onclick = () => {
           dlg.close();
-          root.location.hash = '#options-simulator';
-          setTimeout(() => {
-            const simSearch = document.getElementById('opstra-symbol-search');
-            if (simSearch) {
-              simSearch.value = s.symbol;
-              simSearch.dispatchEvent(new Event('input', { bubbles: true }));
-              simSearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-            }
-          }, 120);
+          if (document.getElementById('options-simulator')) {
+            root.location.hash = '#options-simulator';
+            setTimeout(() => {
+              const simSearch = document.getElementById('opstra-symbol-search');
+              if (simSearch) {
+                simSearch.value = s.symbol;
+                simSearch.dispatchEvent(new Event('input', { bubbles: true }));
+                simSearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+              }
+            }, 120);
+          } else {
+            try { root.sessionStorage.setItem('iwsm_pending_sim_symbol', s.symbol); } catch {}
+            root.location.href = 'strategy-builder.html#options-simulator';
+          }
         };
 
         el('dlg-open-iv').onclick = () => {
           dlg.close();
-          if (root.IWSMIvChart?.open) root.IWSMIvChart.open(s.symbol, 'market-heatmap');
-          else root.location.hash = '#iv-chart/' + encodeURIComponent(s.symbol);
+          if (document.getElementById('iv-chart-view') && root.IWSMIvChart?.open) {
+            root.IWSMIvChart.open(s.symbol, 'market-heatmap');
+          } else {
+            root.location.href = 'strategy-builder.html#iv-chart/' + encodeURIComponent(s.symbol);
+          }
         };
 
         el('dlg-open-builder').onclick = () => {
           dlg.close();
-          root.location.hash = '#builder-start';
-          if (root.IWSMOpstraBuilder?.switchSymbol) {
-            root.IWSMOpstraBuilder.switchSymbol(s.symbol, 'nse_fo', false);
+          if (document.getElementById('builder-start')) {
+            root.location.hash = '#builder-start';
+            if (root.IWSMOpstraBuilder?.switchSymbol) {
+              root.IWSMOpstraBuilder.switchSymbol(s.symbol, 'nse_fo', false);
+            }
+          } else {
+            try { root.sessionStorage.setItem('iwsm_pending_builder_symbol', s.symbol); } catch {}
+            root.location.href = 'strategy-builder.html#builder-start';
           }
         };
 
@@ -1857,6 +1902,28 @@
     }
 
     root.addEventListener('hashchange', activateIfVisible);
+    root.addEventListener('iwsm:lab-view-changed', activateIfVisible);
+    root.addEventListener('iwsm:live-api-changed', e => {
+      apiBase = e?.detail?.apiBase || '';
+      usingStaticBundle = !e?.detail?.connected;
+      disconnectWebSocket();
+      if (!host.hidden) {
+        refreshUniversesDropdown().catch(() => {});
+        loadUniverseHttp(prefs.universe, Boolean(e?.detail?.connected));
+        connectWebSocket();
+      }
+    });
+    if (root.IWSMLiveSync?.register) {
+      root.IWSMLiveSync.register('heatmap', async ({ manual }) => {
+        if (wsConnected && !manual) return { skipped: true };
+        await loadUniverseHttp(prefs.universe, Boolean(manual));
+        return {
+          source: usingStaticBundle ? 'Heatmap Snapshot' : 'Live Heatmap Feed',
+          quoteStamp: currentStatus?.exchangeTimestamp || '',
+          live: !usingStaticBundle,
+        };
+      }, { isVisible: () => !host.hidden });
+    }
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) disconnectWebSocket();
       else if (!host.hidden) connectWebSocket();

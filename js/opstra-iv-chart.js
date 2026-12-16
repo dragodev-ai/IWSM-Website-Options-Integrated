@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  const CACHE_VER = '20261207-iv-v1';
+  const CACHE_VER = '20261216-iv-v1';
   const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (x, d = 2) => Number.isFinite(x) ? Number(x).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d }) : '—';
 
@@ -904,7 +904,14 @@
 
     // === Event Listeners ===
     el('btn-back').onclick = () => {
-      root.location.hash = '#' + (returnHash || 'builder-start');
+      const target = returnHash || (document.getElementById('builder-start') ? 'builder-start' : 'opstra-portfolio');
+      if (document.getElementById(target)) {
+        root.location.hash = '#' + target;
+      } else if (target === 'market-heatmap' || target === 'opstra-portfolio') {
+        root.location.href = 'market-analysis.html#' + target;
+      } else {
+        root.location.href = 'strategy-builder.html#' + target;
+      }
     };
     el('btn-info').onclick = openInfoModal;
 

@@ -462,7 +462,7 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
     login_calls = deque()
     apikey_calls = deque()
     apikey_lock = asyncio.Lock()
-    refresh = max(5, int(config.get('ALICEBLUE_REFRESH_SECONDS', '5')))
+    refresh = max(1, int(config.get('ALICEBLUE_REFRESH_SECONDS', '1')))
 
     def require_admin(req: Request):
         if local_owner_mode:

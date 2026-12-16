@@ -149,7 +149,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/.netlify/functions/bharatstock-reference') { const result = await indianReference({ httpMethod: req.method, queryStringParameters: Object.fromEntries(url.searchParams) }); res.writeHead(result.statusCode, result.headers); return res.end(result.body); }
   let pathname; try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
   if (pathname === '/') pathname = '/index.html';
-  const allowed = /^\/(index\.html|reviews\.html|strategy-builder\.html|robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|(?:css|js|assets|BANNERS)\/[^\\]*)$/i.test(pathname) && !pathname.split('/').some(part => part.startsWith('.'));
+  const allowed = /^\/(index\.html|reviews\.html|strategy-builder\.html|market-analysis\.html|robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|(?:css|js|assets|BANNERS)\/[^\\]*)$/i.test(pathname) && !pathname.split('/').some(part => part.startsWith('.'));
   const target = path.resolve(root, '.' + pathname);
   if (!allowed || !target.toLowerCase().startsWith(path.resolve(root).toLowerCase() + path.sep)) { res.writeHead(404); return res.end('Not found'); }
   try { const stat = fs.statSync(target); if (!stat.isFile()) throw Error(); res.writeHead(200, { 'Content-Type': mime[path.extname(target).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()' }); fs.createReadStream(target).pipe(res); } catch { res.writeHead(404); res.end('Not found'); }

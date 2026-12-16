@@ -102,7 +102,7 @@ def _bucket_nse_ist_minutes(pts: list, start_date: str = "", end_date: str = "",
 
 
 class NseLiveOptionChain:
-    def __init__(self, transport=None, ttl_seconds: float = 10.0):
+    def __init__(self, transport=None, ttl_seconds: float = 1.0):
         self.ttl_seconds = ttl_seconds
         self._warmed_at = 0.0
         self._blocked_until = 0.0

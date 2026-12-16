@@ -66,7 +66,7 @@ export const googleReviews = [
     avatar: "P",
     rating: 5,
     tag: "Technical Analysis",
-    text: "Structured 100-day curriculum covers everything from market foundations to smart money concepts without false promises. Transparent mentors and great discipline.",
+    text: "Structured Gamma Plan curriculum covers everything from market foundations to smart money concepts without false promises. Transparent mentors and great discipline.",
   },
   {
     name: "Amit Kasliwal",

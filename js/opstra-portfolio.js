@@ -56,7 +56,7 @@
     let symbolFilter = 'ALL';
     let greeksInDecimals = false;
     let greeksInRs = false;
-    let autoRefresh = false;
+    let autoRefresh = root.IWSMLiveSync ? root.IWSMLiveSync.isEnabled() : true;
     let autoRefreshTimer = null;
     let refreshing = false;
     let openMenu = null; // 'move' | 'archive' | null
@@ -98,8 +98,8 @@
           <div class="op-bucket-tabs" id="op-bucket-tabs" role="tablist" aria-label="Portfolio buckets"></div>
           <div class="op-toolbar-actions">
             <label class="op-check-label op-autorefresh-lbl">
-              <input type="checkbox" id="op-auto-refresh">
-              <span>Auto-Refresh</span>
+              <input type="checkbox" id="op-auto-refresh" checked>
+              <span>Auto-Refresh (1s)</span>
             </label>
             <button type="button" class="op-btn op-btn-teal" id="op-btn-go-builder">STRATEGY BUILDER</button>
             <button type="button" class="op-btn op-btn-slate" id="op-btn-refresh">REFRESH</button>
@@ -517,7 +517,7 @@
       }
       refreshing = true;
       const btn = el('btn-refresh');
-      if (btn) { btn.disabled = true; btn.textContent = 'REFRESHING…'; }
+      if (btn && !quiet) { btn.disabled = true; btn.textContent = 'REFRESHING…'; }
       try {
         // Preload unique symbols once
         const symPairs = new Map();
@@ -553,13 +553,19 @@
             updatedCount++;
           }
         }
-        render();
+        const modalOpen = (el('notes-backdrop') && !el('notes-backdrop').hidden) || (el('confirm-backdrop') && !el('confirm-backdrop').hidden);
+        const ae = document.activeElement;
+        const typing = ae && host.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName);
+        if (!quiet || (updatedCount > 0 && !modalOpen && !typing)) {
+          render();
+        }
         if (!quiet) toast(updatedCount ? `Refreshed live quotes for ${updatedCount} strategy(s).` : 'Quotes refreshed.');
+        return { updatedCount, skipped: quiet && updatedCount === 0 && !force };
       } catch {
         if (!quiet) toast('Could not refresh some quotes.', 'warn');
       } finally {
         refreshing = false;
-        if (btn) { btn.disabled = false; btn.textContent = 'REFRESH'; }
+        if (btn && !quiet) { btn.disabled = false; btn.textContent = 'REFRESH'; }
       }
     }
 
@@ -613,9 +619,13 @@
     }
 
     function switchToBuilder() {
-      root.location.hash = 'builder-start';
       const b = document.getElementById('builder-start');
-      if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (b) {
+        root.location.hash = 'builder-start';
+        b.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        root.location.href = 'strategy-builder.html#builder-start';
+      }
     }
 
     // === Event Listeners ===
@@ -637,16 +647,22 @@
       render();
     };
 
-    el('auto-refresh').onchange = e => {
+    const arBox = el('auto-refresh');
+    if (arBox) arBox.checked = autoRefresh;
+    if (arBox) arBox.onchange = e => {
       autoRefresh = e.target.checked;
       clearInterval(autoRefreshTimer);
       autoRefreshTimer = null;
       if (autoRefresh) {
-        refreshAllQuotes(true, true);
-        autoRefreshTimer = setInterval(() => {
-          if (!host.hidden) refreshAllQuotes(true, true);
-        }, 30000);
-        toast('Auto-Refresh enabled (every 30s).');
+        if (root.IWSMLiveSync?.setEnabled) {
+          root.IWSMLiveSync.setEnabled(true);
+        } else {
+          refreshAllQuotes(true, true);
+          autoRefreshTimer = setInterval(() => {
+            if (!host.hidden && !document.hidden) refreshAllQuotes(true, true);
+          }, 1000);
+        }
+        toast('Auto-Refresh enabled (every 1s).');
       } else {
         toast('Auto-Refresh paused.');
       }
@@ -737,6 +753,9 @@
         const trade = Store.get(analyzeBtn.dataset.opAnalyze);
         if (trade && root.IWSMOpstraBuilder?.loadPortfolioTrade) {
           root.IWSMOpstraBuilder.loadPortfolioTrade(trade);
+        } else if (trade) {
+          try { root.sessionStorage.setItem('iwsm_pending_builder_trade', trade.id); } catch {}
+          root.location.href = 'strategy-builder.html#builder-start';
         }
         return;
       }
@@ -901,9 +920,19 @@
     // React whenever Builder saves or another tab updates portfolio
     root.addEventListener('iwsm:opstra-portfolio-changed', () => render());
 
-    // When switching hash to #opstra-portfolio, select bucket that has trades if current is empty and refresh marks quietly
+    // When switching hash to #opstra-portfolio (or empty hash on dedicated market-analysis.html), pick active bucket & refresh marks
     function onPortfolioActivated() {
-      if (root.location.hash !== '#opstra-portfolio' && root.location.hash !== '#portfolio') return;
+      const h = root.location.hash;
+      const isDefaultOnPage = !h && !document.getElementById('builder-start');
+      if (!isDefaultOnPage && h !== '#opstra-portfolio' && h !== '#portfolio') return;
+      try {
+        const pendingBucket = root.sessionStorage.getItem('iwsm_pending_portfolio_bucket');
+        if (pendingBucket && Store.VALID_BUCKETS.has(pendingBucket)) {
+          mode = pendingBucket.endsWith('_archive') ? 'archive' : 'portfolio';
+          activeBucket = pendingBucket;
+          root.sessionStorage.removeItem('iwsm_pending_portfolio_bucket');
+        }
+      } catch {}
       const all = Store.list();
       if (mode === 'portfolio' && !all.some(t => t.portfolio === activeBucket)) {
         for (const b of ['paper', 'real', 'custom']) {
@@ -914,6 +943,17 @@
       refreshAllQuotes(false, true);
     }
     root.addEventListener('hashchange', onPortfolioActivated);
+    root.addEventListener('iwsm:live-api-changed', () => {
+      Store.syncFromBackend().then(() => {
+        render();
+        if (!host.hidden) refreshAllQuotes(true, true);
+      });
+    });
+    if (root.IWSMLiveSync?.register) {
+      root.IWSMLiveSync.register('portfolio', () => refreshAllQuotes(true, true), {
+        isVisible: () => !host.hidden && autoRefresh,
+      });
+    }
 
     root.IWSMOpstraPortfolio = {
       openBucket(bucket) {
@@ -929,10 +969,9 @@
     };
 
     // Initial render & backend sync
-    render();
+    onPortfolioActivated();
     Store.syncFromBackend().then(() => {
-      render();
-      if (!host.hidden) refreshAllQuotes(false, true);
+      onPortfolioActivated();
     });
   }
 

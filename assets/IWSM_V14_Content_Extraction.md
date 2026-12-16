@@ -88,8 +88,8 @@ Cover multibagger investment concepts, equity derivatives, mutual funds and sele
 ## 7. Gamma — The Complete Market Mastery Program
 - **Section Eyebrow:** IWSM'S MOST EXCLUSIVE PROGRAM
 - **Headline:** Gamma — The Complete Market Mastery Program
-- **Description:** A 100-day advanced learning program combining IWSM's core curriculum, advanced market concepts and exclusive mentorship support.
-- **Badge:** FLAGSHIP • 100 DAYS
+- **Description:** An advanced learning program combining IWSM's core curriculum, advanced market concepts and exclusive mentorship support.
+- **Badge:** FLAGSHIP PROGRAM
 - **Plan Name:** Gamma Plan
 - **Summary:** One comprehensive learning journey from market foundations to advanced concepts.
 - **Exclusive Badge:** ★ MOST EXCLUSIVE

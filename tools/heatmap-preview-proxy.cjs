@@ -135,7 +135,8 @@ async function wsProxy(req, socket, head) {
     return;
   }
   const reqOrigin = req.headers.origin || '';
-  if ((req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site' || (reqOrigin && !isAllowedOrigin(reqOrigin))) {
+  const isCross = (req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site';
+  if ((reqOrigin && !isAllowedOrigin(reqOrigin)) || (isCross && !reqOrigin)) {
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;

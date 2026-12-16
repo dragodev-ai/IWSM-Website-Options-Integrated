@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
 
-  const CACHE_VER = '20261203-25d';
+  const CACHE_VER = '20261216-live1s';
   const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -74,10 +74,13 @@
 
   let apiBase = '';
   let apiChecked = false;
+  let apiConnected = false;
   let instrumentsPromise = null;
   let expiriesCache = null;
   let fnoBundlePromise = null;
   const symbolCache = new Map();
+  const expiriesLiveCache = new Map();
+  const candlesLiveCache = new Map();
   const staticReplayRaw = new Map();
 
   function todayIST() {
@@ -142,6 +145,13 @@
   }
 
   async function detectApiBase() {
+    if (root.IWSMLiveSync?.probeBackend) {
+      const res = await root.IWSMLiveSync.probeBackend(false);
+      apiBase = res?.apiBase || '';
+      apiConnected = Boolean(res?.connected);
+      apiChecked = true;
+      return apiBase;
+    }
     if (apiChecked) return apiBase;
     apiChecked = true;
     const h = root.location?.hostname || '';
@@ -153,19 +163,34 @@
         const r = await fetch(c + '/api/aliceblue/health', { signal: AbortSignal.timeout(900) });
         if (r.ok && (r.headers.get('content-type') || '').includes('application/json')) {
           apiBase = c;
+          apiConnected = true;
           return apiBase;
         }
       } catch {}
     }
+    apiConnected = false;
     return '';
   }
 
+  root.addEventListener?.('iwsm:live-api-changed', e => {
+    apiBase = e?.detail?.apiBase || '';
+    apiConnected = Boolean(e?.detail?.connected);
+    apiChecked = true;
+    symbolCache.clear();
+    expiriesLiveCache.clear();
+    candlesLiveCache.clear();
+  });
+
   async function tryBackendJson(pathAndQuery) {
     await detectApiBase();
-    const isLocal = /^(127\.0\.0\.1|localhost)$/i.test(root.location?.hostname || '');
-    if (!isLocal && !apiBase) return null;
+    if (!apiConnected && !apiBase) return null;
     try {
-      const r = await fetch((apiBase || '') + pathAndQuery, { signal: AbortSignal.timeout(15000) });
+      const isCross = Boolean(apiBase) && apiBase !== (root.location?.origin || '');
+      const r = await fetch((apiBase || '') + pathAndQuery, {
+        credentials: isCross ? 'omit' : 'same-origin',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
       if (!r.ok || !(r.headers.get('content-type') || '').includes('application/json')) return null;
       return await r.json();
     } catch {
@@ -516,11 +541,17 @@
     const bundle = await loadFnoBundle();
     const histInfo = exch === 'nse_fo' ? extractBundleHistoryAndChains(bundle, sym) : null;
 
-    // 1. Try live local backend first (real-time NSE/BSE snapshot + expiries + candles)
+    // 1. Try live backend first (real-time NSE/BSE snapshot; cache expiries & EOD candles briefly so 1s ticks stay fast!)
     let liveExps = [];
     let liveFrame = null;
     let liveCandles = null;
-    const expRes = await tryBackendJson('/api/aliceblue/expiries?' + new URLSearchParams({ underlying: sym, exch }));
+    const nowMs = Date.now();
+    const expCached = expiriesLiveCache.get(key);
+    let expRes = (expCached && nowMs - expCached.at < 60000) ? expCached.data : null;
+    if (!expRes) {
+      expRes = await tryBackendJson('/api/aliceblue/expiries?' + new URLSearchParams({ underlying: sym, exch }));
+      if (expRes?.expiries?.length) expiriesLiveCache.set(key, { at: nowMs, data: expRes });
+    }
     if (expRes?.expiries?.length) {
       liveExps = [...new Set(expRes.expiries.map(brokerCodeToIso).filter(Boolean))].sort();
       const firstCode = expRes.expiries[0];
@@ -530,7 +561,7 @@
         const repRes = await tryBackendJson('/api/aliceblue/replay?' + new URLSearchParams({ underlying: sym, expiry: firstCode, exch }));
         if (repRes?.dataset) liveFrame = extractLatestFrameFromDataset(repRes.dataset, sym);
       }
-      // Weekly expiries (e.g. NIFTY 08DEC26) carry no FUT contract — also fetch live front-month monthly snapshot for real Futures Price!
+      // Weekly expiries (e.g. NIFTY) carry no FUT contract — fetch live front-month monthly snapshot for real Futures Price
       if (liveFrame && !(liveFrame.futures > 0) && liveExps.length > 1) {
         const firstMonth = liveExps[0].slice(0, 7);
         const sameMonthExps = liveExps.filter(e => e.startsWith(firstMonth));
@@ -547,8 +578,16 @@
           }
         }
       }
-      const cRes = await tryBackendJson('/api/aliceblue/underlying-candles?' + new URLSearchParams({ underlying: sym, exch }));
-      if (Array.isArray(cRes?.candles) && cRes.candles.length) liveCandles = cRes.candles;
+      const cCached = candlesLiveCache.get(key);
+      if (cCached && nowMs - cCached.at < 120000) {
+        liveCandles = cCached.data;
+      } else {
+        const cRes = await tryBackendJson('/api/aliceblue/underlying-candles?' + new URLSearchParams({ underlying: sym, exch }));
+        if (Array.isArray(cRes?.candles) && cRes.candles.length) {
+          liveCandles = cRes.candles;
+          candlesLiveCache.set(key, { at: nowMs, data: liveCandles });
+        }
+      }
     }
 
     // 2. If static mode (GitHub Pages), also inspect static replay-<SYM>.json for latest intraday snapshot!
@@ -622,10 +661,10 @@
     const defaultRows = defaultExpiry ? (chainsByExpiry[defaultExpiry] || []) : [];
     const atmIv = computeAtmIvFromChain(defaultRows, spot || futures);
     const ivHistory = histInfo?.ivHistory || [];
-    const ivPercentile = computeIvPercentile(ivHistory, atmIv);
+    let ivPercentile = computeIvPercentile(ivHistory, atmIv);
 
     // Combine price history for Futures Chart (append latest frame date if newer)
-    const priceHistory = (histInfo?.priceHistory || []).slice();
+    let priceHistory = (histInfo?.priceHistory || []).slice();
     if (spot > 0 && (!priceHistory.length || priceHistory.at(-1).date < asOfDay)) {
       priceHistory.push({ date: asOfDay, spot, futures: futures || spot, close: futures || spot });
     }
@@ -691,10 +730,18 @@
       chainsByExpiry,
       priceHistory,
       ivHistory,
+      isLive: Boolean(liveFrame),
       source: liveFrame ? 'Live Market Feed' : staticFrame ? 'Verified NSE/BSE Intraday Cache' : 'Verified NSE F&O Archive',
       fetchedAt: Date.now(),
     };
     symbolCache.set(key, result);
+    if (root.IWSMLiveSync?.reportUpdate) {
+      root.IWSMLiveSync.reportUpdate({
+        source: result.source,
+        quoteStamp: String(result.asOf || result.asOfDay || '').replace('T', ' '),
+        live: Boolean(liveFrame),
+      });
+    }
     return result;
   }
 

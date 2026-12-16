@@ -10,6 +10,11 @@
   status = 200
 
 [[redirects]]
+  from = "/market-analysis"
+  to = "/market-analysis.html"
+  status = 200
+
+[[redirects]]
   from = "/api/aliceblue/*"
   to = "/.netlify/functions/aliceblue-public?route=:splat"
   status = 200

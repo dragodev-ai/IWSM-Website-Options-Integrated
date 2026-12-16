@@ -662,6 +662,13 @@
       }
 
       async function probeLocalBackend() {
+        if (root.IWSMLiveSync?.probeBackend) {
+          const res = await root.IWSMLiveSync.probeBackend(false);
+          if (res?.connected) {
+            apiBase = res.apiBase || '';
+            return apiBase || root.location?.origin || '';
+          }
+        }
         if (apiBase) return apiBase;
         if (apiProbePromise) return apiProbePromise;
         const h = root.location?.hostname || '';
@@ -690,7 +697,7 @@
       ]);
       const STATIC_SNAP_SYMS = new Set(['ADANIGREEN', 'BANKNIFTY', 'NIFTY', 'RELIANCE']);
 
-      const CACHE_VER = '20261203-25d';
+      const CACHE_VER = '20261216-live1s';
       let staticInstCache = null;
       let staticExpCache = null;
       let universalFnoPromise = null;
@@ -922,12 +929,12 @@
             const urls = [];
             if (isSnap) {
               if (STATIC_SNAP_SYMS.has(sym)) urls.push('assets/market-cache/snapshot-' + encodeURIComponent(sym) + '.json');
-              if (STATIC_REPLAY_SYMS.has(sym)) urls.push('assets/market-cache/replay-' + encodeURIComponent(sym) + '.json');
+              if (STATIC_REPLAY_SYMS.has(sym)) urls.push('assets/market-cache/replay-' + encodeURIComponent(sym) + '.json?v=' + CACHE_VER);
             } else {
               if (sym === 'NIFTY' && (reqExp === '17NOV26' || reqExpIso === '2026-11-17' || reqStart === '2026-11-17')) {
                 urls.push('assets/market-cache/replay-NIFTY-17NOV26.json');
               }
-              if (STATIC_REPLAY_SYMS.has(sym)) urls.push('assets/market-cache/replay-' + encodeURIComponent(sym) + '.json');
+              if (STATIC_REPLAY_SYMS.has(sym)) urls.push('assets/market-cache/replay-' + encodeURIComponent(sym) + '.json?v=' + CACHE_VER);
             }
             for (const u of urls) {
               try {
@@ -1017,8 +1024,10 @@
         const isFile = root.location?.protocol === 'file:';
         const isHttpsPage = root.location?.protocol === 'https:';
         const isGithubPages = /\.github\.io$/i.test(root.location?.hostname || '');
+        const customSyncBase = root.IWSMLiveSync?.getApiBase?.() || '';
+        if (customSyncBase && !apiBase) apiBase = customSyncBase;
         if ((isFile || isGithubPages) && !apiBase) await probeLocalBackend();
-        if (isGithubPages && !apiBase) return await staticGithubPagesFetch(urlPath);
+        if (isGithubPages && !apiBase && !(root.IWSMLiveSync?.hasLiveBackend?.())) return await staticGithubPagesFetch(urlPath);
         const buildOpts = base => ({
           credentials: isFile || (isHttpsPage && base) ? 'omit' : base ? 'include' : 'same-origin',
           signal: AbortSignal.timeout(120000),
@@ -2408,21 +2417,32 @@
         });
       }
 
-      async function refreshPayoffAndQuotes() {
-        if (refreshInFlight || !s) return;
+      async function refreshPayoffAndQuotes(silent = false) {
+        if (refreshInFlight || !s) return { skipped: true };
+        if (silent) {
+          if (host.hidden || timer) return { skipped: true };
+          const isLiveView = Boolean(d?.metadata?.quoteTiming?.startsWith('Snapshot') || s.start === todayIST());
+          if (!isLiveView) return { skipped: true };
+          const ae = document.activeElement;
+          if (ae && host.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return { skipped: true };
+        }
         refreshInFlight = true;
         try {
-          if (d?.metadata?.quoteTiming?.startsWith('Snapshot')) {
+          if (d?.metadata?.quoteTiming?.startsWith('Snapshot') || (silent && s.start === todayIST() && root.IWSMLiveSync?.hasLiveBackend?.())) {
             const exch = fnoExch(), code = isoToBrokerCode(viewExpiry);
             if (code) {
               const snap = await brokerApi('snapshot?' + new URLSearchParams({ underlying: s.symbol, expiry: code, exch }));
-              adopt(snap.dataset, null, null, true, true);
-              return;
+              if (snap?.dataset) {
+                adopt(snap.dataset, null, null, true, true);
+                return { source: 'Live Simulator Feed', quoteStamp: String(snap.dataset.asOf || todayIST()), live: true };
+              }
             }
           }
-          render();
+          if (!silent) render();
+          return { skipped: silent };
         } catch {
-          render();
+          if (!silent) render();
+          return { skipped: true };
         } finally {
           refreshInFlight = false;
         }
@@ -3050,7 +3070,32 @@
       refreshInstruments().then(() => { if (s) render(); }).catch(() => {});
       refreshBrokerAuthStatus();
 
-      return { pause };
+      if (root.IWSMLiveSync?.register) {
+        root.IWSMLiveSync.register('simulator', () => refreshPayoffAndQuotes(true), {
+          isVisible: () => !host.hidden && Boolean(s) && !timer,
+        });
+      }
+      root.addEventListener('iwsm:live-api-changed', e => {
+        apiBase = e?.detail?.apiBase || '';
+        refreshInstruments().catch(() => {});
+        if (!host.hidden && s) refreshPayoffAndQuotes(true).catch(() => {});
+      });
+      try {
+        const pendingSimSym = root.sessionStorage.getItem('iwsm_pending_sim_symbol');
+        if (pendingSimSym) {
+          root.sessionStorage.removeItem('iwsm_pending_sim_symbol');
+          setTimeout(() => {
+            const simSearch = document.getElementById('opstra-symbol-search');
+            if (simSearch) {
+              simSearch.value = pendingSimSym;
+              simSearch.dispatchEvent(new Event('input', { bubbles: true }));
+              simSearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            }
+          }, 450);
+        }
+      } catch {}
+
+      return { pause, refreshPayoffAndQuotes };
     },
   };
 })(window);

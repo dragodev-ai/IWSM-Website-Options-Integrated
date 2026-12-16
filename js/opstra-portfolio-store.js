@@ -82,13 +82,21 @@
     };
   }
 
+  function resolvePortfolioApi() {
+    const syncBase = root.IWSMLiveSync?.getApiBase?.() || '';
+    if (syncBase) return { ok: true, base: syncBase, cross: syncBase !== (root.location?.origin || '') };
+    const isLocal = /^(127\.0\.0\.1|localhost)$/i.test(root.location?.hostname || '');
+    return { ok: isLocal, base: '', cross: false };
+  }
+
   async function backendPost(path, payload) {
     if (backendAvailable === false) return null;
-    const isLocal = /^(127\.0\.0\.1|localhost)$/i.test(root.location?.hostname || '');
-    if (!isLocal) { backendAvailable = false; return null; }
+    const api = resolvePortfolioApi();
+    if (!api.ok) { backendAvailable = false; return null; }
     try {
-      const r = await fetch('/api/aliceblue/portfolio/' + path, {
+      const r = await fetch(api.base + '/api/aliceblue/portfolio/' + path, {
         method: 'POST',
+        credentials: api.cross ? 'omit' : 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(5000),
@@ -102,10 +110,14 @@
   }
 
   async function syncFromBackend() {
-    const isLocal = /^(127\.0\.0\.1|localhost)$/i.test(root.location?.hostname || '');
-    if (!isLocal) { backendAvailable = false; return list(); }
+    const api = resolvePortfolioApi();
+    if (!api.ok) { backendAvailable = false; return list(); }
     try {
-      const r = await fetch('/api/aliceblue/portfolio/trades', { signal: AbortSignal.timeout(3000) });
+      const r = await fetch(api.base + '/api/aliceblue/portfolio/trades', {
+        credentials: api.cross ? 'omit' : 'same-origin',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(3000),
+      });
       if (!r.ok) { backendAvailable = false; return list(); }
       const j = await r.json();
       backendAvailable = true;
@@ -126,6 +138,8 @@
     }
     return list();
   }
+
+  root.addEventListener?.('iwsm:live-api-changed', () => { backendAvailable = null; });
 
   function list() {
     if (!cache) cache = readLocal().map(normalizeTrade);

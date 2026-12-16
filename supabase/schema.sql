@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS public.leads (
     full_name TEXT NOT NULL,
     phone TEXT NOT NULL,
     email TEXT,
-    course TEXT DEFAULT 'Gamma Plan — 100 Days Complete Mastery (Flagship)',
+    course TEXT DEFAULT 'Gamma Plan — Complete Mastery (Flagship)',
     source TEXT DEFAULT 'IWSM Official Website Hero Form',
     status TEXT DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'counselled', 'enrolled', 'closed')),
     notes TEXT,

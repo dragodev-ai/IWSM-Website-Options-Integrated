@@ -26,14 +26,13 @@ _LOOPBACK_ORIGIN_RE = re.compile(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$", re
 
 
 def _is_allowed_ws_origin(origin: str | None, fetch_site: str | None) -> bool:
-    if (fetch_site or "").strip().lower() == "cross-site":
-        return False
+    is_cross = (fetch_site or "").strip().lower() == "cross-site"
     if origin is None or origin == "":
-        return True
+        return not is_cross
     cleaned = origin.strip()
     if cleaned.lower() == "null":
         return False
-    if _LOOPBACK_ORIGIN_RE.match(cleaned):
+    if _LOOPBACK_ORIGIN_RE.match(cleaned) and not is_cross:
         return True
     extras = os.getenv("IWSM_ALLOWED_ORIGINS", "")
     for raw in extras.split(","):
@@ -54,9 +53,9 @@ class ClientSubscription:
 
 
 class HeatmapWebSocketService:
-    def __init__(self, heatmap_service: HeatmapService, refresh_interval_sec: float = 6.0) -> None:
+    def __init__(self, heatmap_service: HeatmapService, refresh_interval_sec: float = 1.0) -> None:
         self.heatmap = heatmap_service
-        self.refresh_interval_sec = max(3.0, refresh_interval_sec)
+        self.refresh_interval_sec = max(1.0, refresh_interval_sec)
         self._clients: dict[int, ClientSubscription] = {}
         self._loop_task: asyncio.Task | None = None
         self._running = False
@@ -167,14 +166,17 @@ class HeatmapWebSocketService:
             self._clients.pop(cid, None)
 
     async def _broadcast_loop(self) -> None:
+        err_streak = 0
         while self._running:
             try:
                 if not self._clients:
-                    await asyncio.sleep(3.0)
+                    err_streak = 0
+                    await asyncio.sleep(1.5)
                     continue
 
                 mkt = equity_market_status_ist()
-                wait_sec = self.refresh_interval_sec if mkt["isOpen"] else 30.0
+                base_wait = self.refresh_interval_sec if mkt["isOpen"] else 30.0
+                wait_sec = min(15.0, base_wait * (2 ** min(4, err_streak))) if err_streak else base_wait
                 await asyncio.sleep(wait_sec)
 
                 if not self._clients:
@@ -183,7 +185,9 @@ class HeatmapWebSocketService:
                 if mkt["isOpen"]:
                     try:
                         changed_map = await self.heatmap.market_data.refresh_live_quotes("NSE All Stocks")
+                        err_streak = 0
                     except Exception as exc:
+                        err_streak += 1
                         err_status = self.heatmap.get_status()
                         for cid, sub in list(self._clients.items()):
                             ok = await self._safe_send(sub, "heatmap:connection_status", err_status)

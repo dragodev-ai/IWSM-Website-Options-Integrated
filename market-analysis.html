@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en-IN" data-theme="light">
+
+<head>
+  <script
+    id="initial-theme">(() => { try { const t = localStorage.getItem('iwsm_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); document.documentElement.dataset.theme = t; } catch { } })();</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Market Analysis — Options Portfolio &amp; Stock Heatmap | IWSM Lab</title>
+  <meta name="description" content="Track saved NSE/BSE options portfolios with live Greeks &amp; MTM P&amp;L and explore the interactive Indian Stock Market Sector Heatmap (NIFTY 50 to NSE All Stocks) with 1-second refresh support.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <link rel="canonical" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html">
+  <link rel="alternate" hreflang="en-IN" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html">
+  <link rel="alternate" hreflang="x-default" href="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_IN">
+  <meta property="og:site_name" content="Institute of World Stock Market (IWSM)">
+  <meta property="og:url" content="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html">
+  <meta property="og:title" content="Market Analysis — Options Portfolio &amp; Stock Heatmap | IWSM Lab">
+  <meta property="og:description" content="Track saved NSE/BSE options portfolios with live Greeks &amp; MTM P&amp;L and explore the interactive Indian Stock Market Sector Heatmap with 1-second refresh support.">
+  <meta property="og:image" content="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/assets/assets/iwsm-og-share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="IWSM Market Analysis — Options Portfolio &amp; Indian Stock Market Heatmap">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Market Analysis — Options Portfolio &amp; Stock Heatmap | IWSM Lab">
+  <meta name="twitter:description" content="Track saved NSE/BSE options portfolios with live Greeks &amp; MTM P&amp;L and explore the interactive Indian Stock Market Sector Heatmap.">
+  <meta name="twitter:image" content="https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/assets/assets/iwsm-og-share.jpg">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html#webpage","url":"https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html","name":"Market Analysis — Options Portfolio & Stock Heatmap | IWSM Lab","inLanguage":"en-IN","dateModified":"2026-12-16","isPartOf":{"@id":"https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/#website"},"breadcrumb":{"@id":"https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html#breadcrumb"}},{"@type":"BreadcrumbList","@id":"https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"IWSM Jaipur Home","item":"https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/"},{"@type":"ListItem","position":2,"name":"Market Analysis","item":"https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/market-analysis.html"}]}]}</script>
+  <link rel="icon" type="image/webp" href="assets/assets/iwsm-logo-dark-web.webp">
+  <link rel="stylesheet" href="css/strategy-builder.css?v=reference-3">
+  <link rel="stylesheet" href="css/strategy-terminal.css?v=finstack-1">
+  <link rel="stylesheet" href="css/strategy-brand-theme.css?v=20261203-audit">
+  <link rel="stylesheet" href="css/strategy-simple.css?v=20261216-live1s">
+  <link rel="stylesheet" href="css/mobile-refinements.css?v=mobile-quality-1">
+  <link rel="stylesheet" href="css/collaboration-credit.css?v=1">
+  <link rel="stylesheet" href="css/market-heatmap.css?v=20261203-audit">
+  <link rel="stylesheet" href="css/anthem.css?v=20261207-craft-r2">
+  <link rel="stylesheet" href="css/editorial-type.css?v=20261214-polish">
+  <link rel="stylesheet" href="css/device-layout.css?v=20261214-polish">
+  <link rel="stylesheet" href="css/responsive-polish.css?v=20261119-allscreen">
+  <link rel="stylesheet" href="css/opstra-portfolio.css?v=20261216-live1s">
+  <link rel="stylesheet" href="css/opstra-iv-chart.css?v=20261207-parity-v3">
+  <link rel="stylesheet" href="css/live-market-sync.css?v=20261216-live2">
+  <script src="js/strategy-engine.js?v=20261203-audit" defer></script>
+  <script src="js/strategy-research-engine.js?v=research-1" defer></script>
+  <script src="js/live-market-sync.js?v=20261216-live2" defer></script>
+  <script src="js/opstra-market-feed.js?v=20261216-live1s" defer></script>
+  <script src="js/opstra-portfolio-store.js?v=20261216-live1s" defer></script>
+  <script src="js/vendor/echarts.min.js?v=5.5.1" defer></script>
+  <script src="js/opstra-iv-chart.js?v=20261216-live1s" defer></script>
+  <script src="js/opstra-portfolio.js?v=20261216-live1s" defer></script>
+  <script src="js/heatmap-snapshot-bundle.js?v=20261216-live1s" defer></script>
+  <script src="js/market-heatmap.js?v=20261216-live2" defer></script>
+  <script src="js/strategy-simple.js?v=20261216-live2" defer></script>
+  <script src="js/anthem.js?v=mobile-autoplay-2" defer></script>
+  <script src="js/lab-labels.js?v=word-boundary-3" defer></script>
+</head>
+
+<body class="iwsm-lab"><a class="skip" href="#workspace">Skip to market analysis</a>
+  <header class="lab-header">
+    <div class="lab-partnership"><a class="lab-brand" href="index.html"
+        aria-label="Institute of World Stock Market home"><img class="lab-logo-dark"
+          src="assets/assets/iwsm-logo-dark-web.webp" alt="Institute of World Stock Market (IWSM)" width="74"
+          height="48" decoding="async" loading="lazy"><img class="lab-logo-light" src="assets/assets/iwsm-logo-light-web.webp"
+          alt="Institute of World Stock Market (IWSM)" width="74" height="48" decoding="async" loading="lazy"></a><span
+        class="lab-collaboration">in collaboration with</span><span class="lab-partner-identity"><img
+          class="lab-partner-logo" src="assets/assets/stl-logo.webp" alt="Shree Ram Traders Lounge" width="60"
+          height="60" decoding="async"></span></div>
+    <nav aria-label="Market Analysis navigation"><a href="index.html">Institute website ↗</a><a href="strategy-builder.html">Strategy Lab ↗</a><button id="theme"
+        type="button">Switch to dark mode</button></nav>
+  </header>
+  <main id="workspace">
+    <section class="terminal-title" id="lab-terminal-title">
+      <h1 id="lab-main-heading">Market Analysis</h1><strong id="mode-label">Portfolio tracker &amp; Indian stock market heatmap</strong>
+    </section>
+    <div class="iwsm-lab-toolbar">
+      <nav class="lab-jumps" aria-label="Market Analysis sections"><a href="#opstra-portfolio">Portfolio</a><a href="#market-heatmap">HEATMAP</a></nav>
+      <div id="iwsm-live-bar" aria-live="polite"></div>
+    </div>
+
+    <div id="status" role="status" class="notice" hidden></div>
+
+    <section id="opstra-portfolio" class="op-shell lab-view" aria-label="Options Portfolio"></section>
+    <section id="market-heatmap" class="lab-view" aria-label="Stock Market Heatmap" hidden></section>
+    <section id="iv-chart-view" class="ivc-shell lab-view" aria-label="Implied Volatility Charts" hidden></section>
+
+    <section class="panel" id="lab-seo-guide" aria-labelledby="ma-guide-heading" style="margin-top:28px;">
+      <nav aria-label="Breadcrumb" class="fine" style="margin-bottom:10px;">
+        <a href="index.html">IWSM Jaipur Home</a> <span aria-hidden="true">›</span> <span aria-current="page">Market Analysis</span>
+      </nav>
+      <h2 id="ma-guide-heading" style="margin-top:0;">About IWSM Market Analysis — Options Portfolio &amp; Stock Heatmap</h2>
+      <p class="fine" style="line-height:1.65;">
+        <strong>Market Analysis</strong> brings together your saved multi-leg <strong>Options Portfolio</strong> (Real, Paper, Custom, and Archived trades synced directly with <a href="strategy-builder.html">IWSM Strategy Lab</a>) and the interactive <strong>Indian Stock Market Heatmap</strong> covering NIFTY 50, NIFTY 100, NIFTY 200, NIFTY 500, sector indices, and NSE All Stocks. When connected to the live exchange backend, quotes and WebSocket updates refresh every <strong>1 second</strong> using verified market data with zero simulated ticks.
+      </p>
+      <p class="fine" style="margin-top:12px;">
+        Explore more: <a href="strategy-builder.html">Strategy Lab (Builder &amp; Simulator)</a> · <a href="index.html#plans">Gamma Plan Stock Market Course in Jaipur</a> · <a href="index.html#curriculum">16-Module Options &amp; Technical Curriculum</a> · <a href="reviews.html">350+ Verified 4.9★ Student Google Reviews</a>
+      </p>
+    </section>
+    <footer class="lab-footer">
+      <div><strong>IWSM · Institute of World Stock Market</strong>
+        <p>In collaboration with <strong>Shree Ram Traders Lounge</strong> (SEBI RA Reg. No.: INH000013272).</p>
+        <p class="lab-footer-note">For education and analysis only. Investments in securities market are subject to market risks. Read all the related documents carefully before investing.</p>
+        <p>© 2026 Institute of World Stock Market (IWSM). All rights reserved.</p>
+      </div><a href="index.html#enquire">Learn with our mentors ↗</a>
+    </footer>
+  </main><noscript>
+    <p>Enable JavaScript to use Market Analysis. <a href="index.html">Back to the website</a></p>
+  </noscript>
+</body>
+
+</html>

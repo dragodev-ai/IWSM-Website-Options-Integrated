@@ -79,7 +79,7 @@ class HeatmapService:
             "feedState": feed_state,
             "market": mkt,
             "provider": "NSE Official Cash Market & Indices Feed",
-            "delayLabel": "Near real-time (~5–15s exchange snapshot)" if mkt["isOpen"] else "Official closing session snapshot",
+            "delayLabel": "Live exchange snapshot (1s refresh)" if mkt["isOpen"] else "Official closing session snapshot",
             "lastSyncAt": last_iso,
             "exchangeTimestamp": self.cache.last_exchange_timestamp,
             "quoteAgeSeconds": age_sec,
@@ -98,9 +98,9 @@ class HeatmapService:
         await self.universes.ensure_synced()
         members = self.cache.universe_members.get(resolved, [])
 
-        # Refresh live quotes if empty, stale (>8s during market hours, >300s off-hours), or missing universe symbols
+        # Refresh live quotes if empty, stale (>1s during market hours, >300s off-hours), or missing universe symbols
         mkt = equity_market_status_ist()
-        max_age = 8.0 if mkt["isOpen"] else 300.0
+        max_age = 1.0 if mkt["isOpen"] else 300.0
         age = (time.time() - self.cache.last_quote_sync_epoch) if self.cache.last_quote_sync_epoch else 999999.0
         missing_any = any(sym not in self.cache.latest_quotes for sym in members[:10]) if members else True
 

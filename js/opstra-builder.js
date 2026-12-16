@@ -116,17 +116,20 @@
     if (!host || host.dataset.opstraBuilderMounted) return;
     host.dataset.opstraBuilderMounted = 'true';
 
-    // Keep global theme toggle functional (header #theme button)
+    // Keep global theme toggle functional (header #theme button) without double-binding strategy-simple.js
     const themeBtn = document.getElementById('theme');
-    function applyTheme(mode) {
-      document.documentElement.dataset.theme = mode;
-      if (themeBtn) themeBtn.textContent = mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
-      try { root.localStorage.setItem('iwsm_theme', mode); } catch {}
+    if (themeBtn && !themeBtn.dataset.iwsmThemeBound) {
+      themeBtn.dataset.iwsmThemeBound = '1';
+      function applyTheme(mode) {
+        document.documentElement.dataset.theme = mode;
+        themeBtn.textContent = mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+        try { root.localStorage.setItem('iwsm_theme', mode); } catch {}
+      }
+      try {
+        applyTheme(root.localStorage.getItem('iwsm_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+      } catch { applyTheme('light'); }
+      themeBtn.addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
     }
-    try {
-      applyTheme(root.localStorage.getItem('iwsm_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-    } catch { applyTheme('light'); }
-    if (themeBtn) themeBtn.onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 
     host.className = 'ob-shell';
     host.innerHTML = `
@@ -452,8 +455,9 @@
       clearTimeout(toastTimer);
       if (!text) { box.hidden = true; return; }
       box.className = 'ob-snackbar' + (isError ? ' is-error' : '');
+      const portfolioHref = document.getElementById('opstra-portfolio') ? '#opstra-portfolio' : 'market-analysis.html#opstra-portfolio';
       box.innerHTML = '<span>' + esc(text) + '</span>' +
-        (linkPortfolio ? ' <a href="#opstra-portfolio" class="ob-snack-link">View Portfolio →</a>' : '') +
+        (linkPortfolio ? ` <a href="${portfolioHref}" class="ob-snack-link">View Portfolio →</a>` : '') +
         ' <button type="button" class="ob-snack-close" aria-label="Dismiss">×</button>';
       box.hidden = false;
       box.querySelector('.ob-snack-close').onclick = () => { box.hidden = true; };
@@ -1690,8 +1694,15 @@
       }
     }
 
-    async function refreshMarks() {
-      if (!snap) return;
+    let refreshInFlight = false;
+    async function refreshMarks(silent = false) {
+      if (!snap || refreshInFlight) return { skipped: true };
+      if (silent) {
+        if (comboOpen || activeCal || savePopoverOpen || modal) return { skipped: true };
+        const ae = document.activeElement;
+        if (ae && host.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return { skipped: true };
+      }
+      refreshInFlight = true;
       try {
         snap = await F.loadSymbolSnapshot(snap.symbol, snap.exchange, true);
         for (const l of legs) {
@@ -1704,9 +1715,13 @@
         }
         syncManualForm(true);
         renderAll();
-        showToast('Quotes refreshed for ' + snap.symbol + '.');
+        if (!silent) showToast('Quotes refreshed for ' + snap.symbol + '.');
+        return { source: snap.source, quoteStamp: String(snap.asOf || snap.asOfDay || '').replace('T', ' '), live: Boolean(snap.isLive) };
       } catch (e) {
-        showToast('Refresh failed: ' + e.message, true);
+        if (!silent) showToast('Refresh failed: ' + e.message, true);
+        throw e;
+      } finally {
+        refreshInFlight = false;
       }
     }
 
@@ -1736,6 +1751,7 @@
       el('save-popover').hidden = true;
       el('save-menu').hidden = true;
       if (root.IWSMOpstraPortfolio?.openBucket) root.IWSMOpstraPortfolio.openBucket(bucket);
+      else { try { root.sessionStorage.setItem('iwsm_pending_portfolio_bucket', bucket); } catch {} }
       renderAll();
       const bucketLabel = bucket === 'real' ? 'Real Portfolio' : bucket === 'custom' ? 'Custom Portfolio' : 'Paper Portfolio';
       showToast(`Saved "${saved.name}" to ${bucketLabel}.`, false, true);
@@ -2039,6 +2055,7 @@
     root.IWSMOpstraBuilder = {
       loadPortfolioTrade,
       switchSymbol,
+      refreshMarks,
       deployTemplateDirect,
       getState: () => ({ snap, legs: legs.slice(), activeTradeId, activeTradeName, payoffDate, basis }),
     };
@@ -2096,12 +2113,37 @@
       loadSnapshot: rec => root.IWSMLab.loadRecord(rec),
     });
 
-    // Startup hydration
+    // Register with unified 1-second live sync engine (non-overlapping, silent)
+    if (root.IWSMLiveSync?.register) {
+      root.IWSMLiveSync.register('builder', () => refreshMarks(true), {
+        isVisible: () => !host.hidden && Boolean(snap),
+      });
+    }
+    root.addEventListener('iwsm:live-api-changed', () => {
+      if (snap && !host.hidden) refreshMarks(true).catch(() => {});
+    });
+
+    // Startup hydration (including cross-page handoffs from Market Analysis Portfolio / Heatmap)
     renderTemplates();
     (async () => {
       instruments = await F.loadInstruments();
-      await switchSymbol('NIFTY', 'nse_fo', false);
       await Store.syncFromBackend();
+      let pendingTradeId = '';
+      let pendingSym = '';
+      try {
+        pendingTradeId = root.sessionStorage.getItem('iwsm_pending_builder_trade') || '';
+        pendingSym = root.sessionStorage.getItem('iwsm_pending_builder_symbol') || '';
+        if (pendingTradeId) root.sessionStorage.removeItem('iwsm_pending_builder_trade');
+        if (pendingSym) root.sessionStorage.removeItem('iwsm_pending_builder_symbol');
+      } catch {}
+      const pendingTrade = pendingTradeId ? Store.get(pendingTradeId) : null;
+      if (pendingTrade) {
+        await loadPortfolioTrade(pendingTrade);
+      } else if (pendingSym) {
+        await switchSymbol(pendingSym, 'nse_fo', false);
+      } else {
+        await switchSymbol('NIFTY', 'nse_fo', false);
+      }
     })();
   }
 

@@ -54,7 +54,7 @@ def install_heatmap(
         universes._external_http = True
         universes.http = market_data.http
     service = HeatmapService(cache=cache, universes=universes, market_data=market_data)
-    ws_service = HeatmapWebSocketService(heatmap_service=service, refresh_interval_sec=6.0)
+    ws_service = HeatmapWebSocketService(heatmap_service=service, refresh_interval_sec=1.0)
 
     app.state.heatmap_cache = cache
     app.state.heatmap_service = service
