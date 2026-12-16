@@ -356,9 +356,9 @@
           <input type="url" class="ils-pop-input" id="ils-api-input" placeholder="https://your-iwsm-api.onrender.com or http://127.0.0.1:4174" value="${esc(customApiBase)}">
           <button type="button" class="ils-btn ils-btn-connect" id="ils-btn-save">Connect</button>
         </div>
-        <div class="ils-pop-row" style="justify-content:space-between;align-items:center;margin-bottom:2px;">
+        <div class="ils-pop-row" style="justify-content:space-between;align-items:center;margin-bottom:2px;flex-wrap:wrap;">
+          <button type="button" class="ils-btn" id="ils-btn-local" title="Connect to local IWSM live server on port 4174">Use Local (127.0.0.1:4174)</button>
           <button type="button" class="ils-btn" id="ils-btn-clear">Reset to Auto</button>
-          <span style="font-size:11px;opacity:0.75;">Interval: 1s (non-overlapping)</span>
         </div>
         <div class="ils-pop-msg" id="ils-pop-msg" role="status"></div>
         <p class="ils-pop-hint">
@@ -405,6 +405,11 @@
           msg.textContent = res.error || 'Connection failed.';
         }
       }
+    });
+    document.getElementById('ils-btn-local')?.addEventListener('click', () => {
+      const inp = document.getElementById('ils-api-input');
+      if (inp) inp.value = 'http://127.0.0.1:4174';
+      document.getElementById('ils-btn-save')?.click();
     });
     document.getElementById('ils-btn-clear')?.addEventListener('click', async () => {
       const inp = document.getElementById('ils-api-input');
@@ -465,7 +470,7 @@
     if (srcEl) {
       srcEl.textContent = backendConnected
         ? lastSource
-        : (lastQuoteStamp ? `${lastSource} (cached)` : 'Cached NSE Snapshot');
+        : 'Static snapshot — click Connect Live for 1s';
     }
     if (latWrap && latEl) {
       if (backendConnected && Number.isFinite(lastLatencyMs)) {

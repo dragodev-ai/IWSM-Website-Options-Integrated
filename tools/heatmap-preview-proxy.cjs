@@ -30,6 +30,9 @@ function loopbackCorsHeaders(req) {
       'Access-Control-Allow-Credentials': 'true',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
+      ...((req.headers['access-control-request-private-network'] || '').toLowerCase() === 'true'
+        ? { 'Access-Control-Allow-Private-Network': 'true' }
+        : {}),
       Vary: 'Origin',
     };
   }

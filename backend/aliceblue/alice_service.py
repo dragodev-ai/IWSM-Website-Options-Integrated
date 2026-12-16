@@ -130,6 +130,8 @@ def settings(file):
         'ALICEBLUE_REFRESH_SECONDS',
         'ALICEBLUE_SNAPSHOT_DB_PATH',
         'IWSM_MARKET_DATA_PROVIDER',
+        'IWSM_PUBLIC_LIVE_NSE',
+        'IWSM_DATA_DIR',
         'IWSM_ADMIN_API_SECRET',
         'IWSM_ALLOWED_ORIGINS',
     ):
@@ -547,6 +549,8 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
             resp.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
             resp.headers['Access-Control-Allow-Headers'] = 'Content-Type, X-Admin-Secret'
             resp.headers['Access-Control-Allow-Credentials'] = 'true'
+            if (req.headers.get('access-control-request-private-network') or '').strip().lower() == 'true':
+                resp.headers['Access-Control-Allow-Private-Network'] = 'true'
             resp.headers['Vary'] = 'Origin'
             return resp
         if req_origin not in (None, *allowed_origins):
@@ -938,7 +942,7 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                 'source': src_label,
             }
 
-        if str(config.get('IWSM_MARKET_DATA_PROVIDER') or 'hybrid').strip().lower() in ('nse', 'hybrid') and exch == 'nse_fo' and hasattr(app.state, 'nse_live') and not getattr(broker, '_has_mock_transport', False) and local_owner_mode and (not start or start >= today_ist or (datetime.strptime(today_ist, '%Y-%m-%d').date() - datetime.strptime(start, '%Y-%m-%d').date()).days <= 6):
+        if str(config.get('IWSM_MARKET_DATA_PROVIDER') or 'hybrid').strip().lower() in ('nse', 'hybrid') and exch == 'nse_fo' and hasattr(app.state, 'nse_live') and not getattr(broker, '_has_mock_transport', False) and (local_owner_mode or getattr(app.state, 'public_live_nse', False)) and (not start or start >= today_ist or (datetime.strptime(today_ist, '%Y-%m-%d').date() - datetime.strptime(start, '%Y-%m-%d').date()).days <= 6):
             try:
                 nse_live_exps = await app.state.nse_live.fetch_expiries(underlying)
                 if nse_live_exps:
@@ -1012,6 +1016,9 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
     app.state.nse_archive = nse_archive
     app.state.parquet_store = parquet_store
     app.state.local_owner_mode = local_owner_mode
+    app.state.public_live_nse = str(
+        config.get('IWSM_PUBLIC_LIVE_NSE') or os.getenv('IWSM_PUBLIC_LIVE_NSE') or ''
+    ).strip().lower() in ('1', 'true', 'yes')
     install_history(
         app,
         ensure_session_async,
@@ -1077,16 +1084,32 @@ def ensure_session_key(folder, config):
 
 
 def build():
+    import sys as _sys
+
     here = Path(__file__).resolve().parent
     root = here.parent.parent
-    folder = Path(os.environ['LOCALAPPDATA']) / 'IWSM'
+    for _p in (str(root), str(here)):
+        if _p not in _sys.path:
+            _sys.path.insert(0, _p)
+    explicit_dir = (os.environ.get('IWSM_DATA_DIR') or '').strip()
+    if explicit_dir:
+        folder = Path(explicit_dir)
+    else:
+        base_data = os.environ.get('LOCALAPPDATA') or os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local' / 'share')
+        folder = Path(base_data) / 'IWSM'
     folder.mkdir(parents=True, exist_ok=True)
     safe_env = folder / 'aliceblue.env'
     env_file = here / '.env'
     config = settings([env_file, root / '.env', safe_env])
+    config.setdefault('ALICEBLUE_APP_CODE', '')
+    config.setdefault('ALICEBLUE_API_SECRET', '')
     config['ALICEBLUE_SESSION_ENCRYPTION_KEY'] = ensure_session_key(folder, config)
     if not config.get('ALICEBLUE_REDIRECT_URL'):
-        config['ALICEBLUE_REDIRECT_URL'] = 'http://127.0.0.1:4174' + PREFIX + '/auth/callback'
+        render_url = (os.environ.get('RENDER_EXTERNAL_URL') or '').strip().rstrip('/')
+        if render_url.startswith('https://'):
+            config['ALICEBLUE_REDIRECT_URL'] = render_url + PREFIX + '/auth/callback'
+        else:
+            config['ALICEBLUE_REDIRECT_URL'] = 'http://127.0.0.1:4174' + PREFIX + '/auth/callback'
     is_local_owner = (
         os.getenv('IWSM_ENV', 'local').strip().lower() == 'local'
         and str(config.get('ALICEBLUE_REDIRECT_URL', '')).startswith(('http://127.0.0.1:', 'http://localhost:'))

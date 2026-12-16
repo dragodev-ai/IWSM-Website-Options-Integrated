@@ -231,7 +231,7 @@
         <!-- Card 3: Collapsible Option Chain Accordion (Exact 11 Opstra Columns + B/S Speed-Dial) -->
         <section class="ob-card ob-chain-card" aria-label="Option Chain">
           <button type="button" class="ob-chain-toggle" id="ob-chain-toggle" aria-expanded="false" aria-controls="ob-chain-body-wrap">
-            <span>Option Chain</span>
+            <span>Option Chain <small id="ob-chain-stamp" style="margin-left:8px;font-weight:600;font-size:0.74rem;opacity:0.8;font-variant-numeric:tabular-nums;"></small></span>
             <span class="ob-chain-chevron" aria-hidden="true">⌄</span>
           </button>
           <div class="ob-chain-body-wrap" id="ob-chain-body-wrap" hidden>
@@ -1094,7 +1094,11 @@
       const maxCallOi = Math.max(0, ...allRows.map(r => r.ce?.oi || 0));
       const maxPutOi = Math.max(0, ...allRows.map(r => r.pe?.oi || 0));
 
-      el('chain-count').textContent = rows.length ? `Showing ${rows.length} of ${allRows.length} strikes (${F.isoToOpstraExpiry(chainExpiry)})` : 'No strikes loaded for this expiry';
+      const stampStr = snap.asOfSec || String(snap.asOf || snap.asOfDay || '').replace('T', ' ');
+      const stampBadge = snap.isLive ? `Live · ${stampStr.slice(-8)} IST` : `Snapshot · ${stampStr}`;
+      const headStamp = el('chain-stamp');
+      if (headStamp) headStamp.textContent = `(${stampBadge})`;
+      el('chain-count').textContent = rows.length ? `Showing ${rows.length} of ${allRows.length} strikes (${F.isoToOpstraExpiry(chainExpiry)}) · ${stampBadge}` : 'No strikes loaded for this expiry';
 
       if (!rows.length) {
         el('chain-tbody').innerHTML = '<tr><td colspan="11" class="ob-empty">No option quotes loaded for ' + esc(F.isoToOpstraExpiry(chainExpiry)) + '. Select another expiry tab.</td></tr>';
@@ -1705,6 +1709,9 @@
       refreshInFlight = true;
       try {
         snap = await F.loadSymbolSnapshot(snap.symbol, snap.exchange, true);
+        if (chainOpen && chainExpiry && chainExpiry !== snap.defaultExpiry && snap.isLive) {
+          await F.loadExpiryChain(snap, chainExpiry, true);
+        }
         for (const l of legs) {
           if (l.closed) continue;
           const mk = await F.lookupLegMark(snap.symbol, snap.exchange, l, false);
@@ -1716,7 +1723,7 @@
         syncManualForm(true);
         renderAll();
         if (!silent) showToast('Quotes refreshed for ' + snap.symbol + '.');
-        return { source: snap.source, quoteStamp: String(snap.asOf || snap.asOfDay || '').replace('T', ' '), live: Boolean(snap.isLive) };
+        return { source: snap.source, quoteStamp: String(snap.asOfSec || snap.asOf || snap.asOfDay || '').replace('T', ' '), live: Boolean(snap.isLive) };
       } catch (e) {
         if (!silent) showToast('Refresh failed: ' + e.message, true);
         throw e;
@@ -1878,13 +1885,19 @@
     };
 
     // Collapsible Option Chain + B/S Speed Dial
-    el('chain-toggle').onclick = () => { chainOpen = !chainOpen; renderOptionChain(); };
+    el('chain-toggle').onclick = () => {
+      chainOpen = !chainOpen;
+      renderOptionChain();
+      if (chainOpen && snap?.isLive && chainExpiry && root.IWSMLiveSync?.hasLiveBackend?.()) {
+        F.loadExpiryChain(snap, chainExpiry, true).then(() => renderOptionChain()).catch(() => {});
+      }
+    };
     el('chain-expiries').onclick = async e => {
       const b = e.target.closest('[data-chain-exp]');
       if (!b || !snap) return;
       chainExpiry = b.dataset.chainExp;
       el('chain-tbody').innerHTML = '<tr><td colspan="11" class="ob-empty">Loading ' + esc(F.isoToOpstraExpiry(chainExpiry)) + '…</td></tr>';
-      await F.loadExpiryChain(snap, chainExpiry);
+      await F.loadExpiryChain(snap, chainExpiry, Boolean(root.IWSMLiveSync?.hasLiveBackend?.()));
       renderOptionChain();
     };
     host.querySelector('.ob-chain-range-btns').onclick = e => {

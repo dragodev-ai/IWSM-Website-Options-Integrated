@@ -212,7 +212,7 @@ class MarketDataService:
                     normalized_batch[sym] = norm
 
             self._persist_counter += 1
-            should_persist = force_persist or (self._persist_counter % 6 == 1)
+            should_persist = force_persist or (self._persist_counter % 15 == 1)
             return self.cache.update_quotes(
                 normalized_batch,
                 exchange_timestamp=exch_ts,

@@ -1,0 +1,11 @@
+.git
+.venv
+**/__pycache__
+node_modules
+market-data
+assets
+BANNERS
+*.mp4
+*.webp
+*.jpg
+*.png

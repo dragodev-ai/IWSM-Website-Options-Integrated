@@ -363,7 +363,7 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
         if (
             provider in ('hybrid', 'nse')
             and exch == 'nse_fo'
-            and getattr(app.state, 'local_owner_mode', False)
+            and (getattr(app.state, 'local_owner_mode', False) or getattr(app.state, 'public_live_nse', False))
             and not getattr(broker, '_has_mock_transport', False)
             and (not exp_iso or exp_iso >= today_ist_str)
         ):
@@ -872,7 +872,7 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
             chain = await market(req, 'option-chain', exch, underlying, expiry, 25)
             return await capture_snapshot_with_token(auth['token'], underlying, expiry, exch, chain_payload=chain)
         except HTTPException:
-            if provider == 'hybrid' and exch == 'nse_fo' and getattr(app.state, 'local_owner_mode', False) and not getattr(broker, '_has_mock_transport', False):
+            if provider == 'hybrid' and exch == 'nse_fo' and (getattr(app.state, 'local_owner_mode', False) or getattr(app.state, 'public_live_nse', False)) and not getattr(broker, '_has_mock_transport', False):
                 try:
                     opt_lot, _, _ = await resolve_nfo_contract_meta(underlying, expiry)
                     ds = await nse_live.snapshot_dataset(underlying, expiry, lot_size=opt_lot)
@@ -1303,7 +1303,7 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
             and interval < 1440
             and exch_norm == 'nse_fo'
             and provider in ('hybrid', 'nse')
-            and getattr(app.state, 'local_owner_mode', False)
+            and (getattr(app.state, 'local_owner_mode', False) or getattr(app.state, 'public_live_nse', False))
             and not getattr(broker, '_has_mock_transport', False)
         ):
             try:

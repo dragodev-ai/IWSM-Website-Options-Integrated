@@ -82,7 +82,9 @@ async def build_snapshots() -> int:
                     if s.get("symbol"):
                         stocks_by_sym[s["symbol"]] = s
 
-                status = service.get_status()
+                status = dict(service.get_status())
+                status["feedState"] = "SNAPSHOT" if status.get("feedState") == "LIVE" else status.get("feedState")
+                status["delayLabel"] = "Static saved snapshot — connect live backend for 1s updates"
                 metrics = service.get_supported_metrics(resolved)
                 slug = re.sub(r"[^A-Za-z0-9]+", "_", resolved)
                 payload = {
@@ -104,7 +106,9 @@ async def build_snapshots() -> int:
                 print(f"ERROR: Only {len(stocks_by_sym)} stocks retrieved; keeping existing snapshot bundle.", flush=True)
                 return 1
 
-            status = service.get_status()
+            status = dict(service.get_status())
+            status["feedState"] = "SNAPSHOT" if status.get("feedState") == "LIVE" else status.get("feedState")
+            status["delayLabel"] = "Static saved snapshot — connect live backend for 1s updates"
             (out_dir / "universes.json").write_text(
                 json.dumps({"universes": uni_list, "status": status}, separators=(",", ":")),
                 encoding="utf-8",

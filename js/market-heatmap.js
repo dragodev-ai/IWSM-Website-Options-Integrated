@@ -704,21 +704,24 @@
       const meta = el('provider-meta');
       if (!currentStatus) return;
 
-      const state = wsConnected && currentStatus.feedState === 'LIVE'
-        ? 'LIVE'
-        : currentStatus.isStale
-          ? 'STALE'
-          : currentStatus.feedState || 'MARKET_CLOSED';
+      const isSnap = usingStaticBundle || isStaticOnly();
+      const state = isSnap
+        ? 'SNAPSHOT'
+        : wsConnected && currentStatus.feedState === 'LIVE'
+          ? 'LIVE'
+          : currentStatus.isStale
+            ? 'STALE'
+            : currentStatus.feedState || 'MARKET_CLOSED';
 
       pill.dataset.state = state;
-      const connLabel = usingStaticBundle || isStaticOnly()
-        ? 'Verified Exchange Snapshot'
+      const connLabel = isSnap
+        ? 'Static File (click Connect Live)'
         : wsConnected
           ? 'WS Live (1s)'
           : 'HTTP Live (1s)';
 
-      const badgeWord = usingStaticBundle || isStaticOnly()
-        ? 'MARKET SNAPSHOT'
+      const badgeWord = isSnap
+        ? 'STATIC SNAPSHOT'
         : state === 'LIVE'
           ? 'LIVE'
           : state === 'STALE'
@@ -728,8 +731,19 @@
               : state;
 
       const ts = currentStatus.exchangeTimestamp || currentStatus.lastSyncAt || '—';
-      txt.textContent = `${badgeWord} · ${connLabel} · ${ts}`;
-      meta.textContent = `${currentStatus.provider || 'NSE Exchange Feed'} · ${currentStatus.delayLabel || ''}`;
+      let ageNote = '';
+      if (isSnap && ts !== '—') {
+        const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/.exec(ts.trim());
+        const mons = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+        if (m && mons[m[2].toLowerCase()] !== undefined) {
+          const utcMs = Date.UTC(+m[3], mons[m[2].toLowerCase()], +m[1], +m[4], +m[5], +(m[6] || 0)) - 19800000;
+          const mins = Math.max(0, Math.floor((Date.now() - utcMs) / 60000));
+          if (mins >= 60) ageNote = ` · ${Math.floor(mins / 60)}h ${mins % 60}m old`;
+          else if (mins >= 1) ageNote = ` · ${mins}m old`;
+        }
+      }
+      txt.textContent = `${badgeWord} · ${ts}${ageNote} · ${connLabel}`;
+      meta.textContent = `${currentStatus.provider || 'NSE Exchange Feed'} · ${isSnap ? 'Saved snapshot — connect live backend for 1s updates' : (currentStatus.delayLabel || '')}`;
       if (root.IWSMLiveSync?.reportUpdate && !host.hidden) {
         root.IWSMLiveSync.reportUpdate({
           source: usingStaticBundle ? 'Heatmap Snapshot' : (wsConnected ? 'Exchange WebSocket (1s)' : 'Live Heatmap Feed'),
@@ -1218,7 +1232,7 @@
       if (!isFile) {
         try {
           if (path.startsWith('universes')) {
-            const r = await fetch('assets/heatmap-cache/universes.json?v=20261216-live1s');
+            const r = await fetch('assets/heatmap-cache/universes.json?v=20261216-live3');
             if (r.ok) {
               usingStaticBundle = true;
               return await r.json();
@@ -1226,7 +1240,7 @@
           } else if (path.startsWith('securities')) {
             const u = new URL(path, 'https://iwsm.local').searchParams.get('universe') || 'NIFTY 50';
             const slug = u.replace(/[^A-Za-z0-9]+/g, '_');
-            const r = await fetch(`assets/heatmap-cache/universe-${slug}.json?v=20261216-live1s`);
+            const r = await fetch(`assets/heatmap-cache/universe-${slug}.json?v=20261216-live3`);
             if (r.ok) {
               usingStaticBundle = true;
               return await r.json();
@@ -1924,6 +1938,10 @@
         };
       }, { isVisible: () => !host.hidden });
     }
+    // Keep snapshot age badge fresh once a minute when in static snapshot mode
+    setInterval(() => {
+      if (!host.hidden && (usingStaticBundle || isStaticOnly()) && currentStatus) renderStatusPill();
+    }, 30000);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) disconnectWebSocket();
       else if (!host.hidden) connectWebSocket();

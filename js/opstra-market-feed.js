@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
 
-  const CACHE_VER = '20261216-live1s';
+  const CACHE_VER = '20261216-live3';
   const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -496,7 +496,9 @@
       chainsByExpiry[expIso] = buildChainRowsFromContracts(frameRows.filter(c => c.expiry === expIso && c.type !== 'FUT'), refPx, asOfDay, expIso, !spot);
     }
     const lotSize = frameRows.find(c => c.lotSize > 0)?.lotSize || null;
-    return { asOf: latestTs, asOfDay, spot, futures: Number(futs[0]?.close) || null, futuresByExpiry: futMap, lotSize, expiries: exps, chainsByExpiry };
+    const cap = String(ds.metadata?.capturedAt || '');
+    const asOfSec = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(cap) ? cap.slice(0, 19).replace('T', ' ') : String(latestTs).replace('T', ' ');
+    return { asOf: latestTs, asOfSec, asOfDay, spot, futures: Number(futs[0]?.close) || null, futuresByExpiry: futMap, lotSize, expiries: exps, chainsByExpiry };
   }
 
   function computeAtmIvFromChain(rows, refPrice) {
@@ -514,9 +516,9 @@
     return Number(((belowOrEq / vals.length) * 100).toFixed(2));
   }
 
-  async function loadExpiryChain(snapshot, expiryIso) {
+  async function loadExpiryChain(snapshot, expiryIso, forceRefresh = false) {
     if (!snapshot || !expiryIso) return [];
-    if (snapshot.chainsByExpiry[expiryIso]?.length) return snapshot.chainsByExpiry[expiryIso];
+    if (!forceRefresh && snapshot.chainsByExpiry[expiryIso]?.length) return snapshot.chainsByExpiry[expiryIso];
     const sym = snapshot.symbol, exch = snapshot.exchange;
     const code = isoToBrokerCode(expiryIso);
     const liveSnap = await tryBackendJson('/api/aliceblue/snapshot?' + new URLSearchParams({ underlying: sym, expiry: code, exch }));
@@ -525,6 +527,7 @@
       if (ext?.chainsByExpiry?.[expiryIso]?.length) {
         snapshot.chainsByExpiry[expiryIso] = ext.chainsByExpiry[expiryIso];
         if (ext.futuresByExpiry?.[expiryIso]) snapshot.futuresByExpiry[expiryIso] = ext.futuresByExpiry[expiryIso];
+        if (ext.asOfSec) snapshot.asOfSec = ext.asOfSec;
         return snapshot.chainsByExpiry[expiryIso];
       }
     }
@@ -715,6 +718,7 @@
       symbol: sym,
       exchange: exch,
       asOf,
+      asOfSec: primaryFrame?.asOfSec || String(asOf).replace('T', ' '),
       asOfDay,
       spot,
       prevSpot,
@@ -738,7 +742,7 @@
     if (root.IWSMLiveSync?.reportUpdate) {
       root.IWSMLiveSync.reportUpdate({
         source: result.source,
-        quoteStamp: String(result.asOf || result.asOfDay || '').replace('T', ' '),
+        quoteStamp: String(result.asOfSec || result.asOf || result.asOfDay || '').replace('T', ' '),
         live: Boolean(liveFrame),
       });
     }

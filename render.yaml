@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: iwsm-live-market-api
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/aliceblue/health
+    envVars:
+      - key: IWSM_ENV
+        value: production
+      - key: IWSM_DATA_DIR
+        value: /tmp/iwsm-data
+      - key: IWSM_MARKET_DATA_PROVIDER
+        value: hybrid
+      - key: IWSM_PUBLIC_LIVE_NSE
+        value: "1"
+      - key: ALICEBLUE_REFRESH_SECONDS
+        value: "1"
+      - key: IWSM_ALLOWED_ORIGINS
+        value: https://dragodev-ai.github.io
