@@ -5131,3 +5131,436 @@ html{scroll-padding-top:148px}
     gap: 10px;
   }
 }
+
+/* ==========================================================================
+   Hero Faculty Qualifications & Funds Managed Showcase (Dark + Light Modes)
+   ========================================================================== */
+.hero-content {
+  max-width: 720px;
+}
+.hero-content .hero-eyebrow {
+  margin-bottom: 14px;
+}
+.hero-content .hero-title {
+  margin-bottom: 14px !important;
+}
+.hero-content .hero-lead {
+  font-size: clamp(0.98rem, 1.06vw, 1.08rem);
+  line-height: 1.6;
+  margin-bottom: 18px;
+}
+.hero-lead strong {
+  color: var(--cream-pure);
+  font-weight: 700;
+}
+[data-theme='light'] .hero-lead strong {
+  color: #0e583a;
+}
+
+.hero-creds-grid {
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.cred-pill {
+  text-decoration: none;
+  align-items: flex-start;
+  padding: 12px 14px;
+  gap: 11px;
+  min-width: 0;
+}
+.cred-pill .usp-icon-wrap {
+  width: 34px;
+  height: 34px;
+  margin-top: 1px;
+}
+.cred-pill-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+.cred-pill-text strong {
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--cream-pure);
+}
+.cred-pill-text span {
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+[data-theme='light'] .cred-pill {
+  background: #ffffff;
+  border-color: #c5d9ce;
+  box-shadow: 0 2px 8px rgba(15, 44, 32, 0.04);
+}
+[data-theme='light'] .cred-pill:hover {
+  border-color: #126744;
+  background: #f3faf6;
+}
+[data-theme='light'] .cred-pill-text strong {
+  color: #13261f;
+}
+[data-theme='light'] .cred-pill-text span {
+  color: #385046;
+}
+[data-theme='light'] .cred-pill .usp-icon-wrap {
+  background: rgba(18, 103, 68, 0.12);
+  color: #0e583a;
+}
+
+.hero-degrees-line {
+  font-size: 0.79rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin: 0 0 16px;
+}
+.hero-degrees-line a {
+  color: var(--gold-light);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.hero-degrees-line a:hover {
+  text-decoration: underline;
+}
+[data-theme='light'] .hero-degrees-line a {
+  color: #0e583a;
+}
+
+.hero-cta-wrap {
+  margin-bottom: 18px;
+}
+
+.hero-funds-showcase {
+  padding-top: 16px;
+  border-top: 1px solid rgba(104, 168, 255, 0.2);
+}
+[data-theme='light'] .hero-funds-showcase {
+  border-top-color: rgba(18, 103, 68, 0.2);
+}
+.hero-funds-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.hero-funds-kicker {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--gold-light);
+}
+[data-theme='light'] .hero-funds-kicker {
+  color: #0e583a;
+}
+.hero-funds-meta {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.hero-funds-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.hero-fund-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 14px 13px;
+  border-radius: 14px;
+  text-decoration: none;
+  text-align: left;
+  background: linear-gradient(180deg, rgba(16, 36, 68, 0.82) 0%, rgba(10, 23, 46, 0.92) 100%);
+  border: 1px solid rgba(104, 168, 255, 0.24);
+  transition: transform 0.22s var(--ease-spring), border-color 0.2s ease, box-shadow 0.2s ease;
+  min-width: 0;
+}
+.hero-fund-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(104, 168, 255, 0.62);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+.hero-fund-card-accent {
+  border-color: rgba(104, 168, 255, 0.48);
+  background: linear-gradient(180deg, rgba(24, 58, 108, 0.88) 0%, rgba(11, 27, 54, 0.96) 100%);
+}
+.hero-fund-val {
+  font-family: var(--font-display);
+  font-size: clamp(1.38rem, 2.05vw, 1.85rem);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: #8cc2ff;
+  white-space: nowrap;
+}
+.hero-fund-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #f3f7fc;
+  line-height: 1.25;
+  margin-top: 2px;
+}
+.hero-fund-desc {
+  font-size: 0.71rem;
+  line-height: 1.4;
+  color: #b7c8dd;
+}
+
+[data-theme='light'] .hero-fund-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f8f4 100%);
+  border-color: #bfd7ca;
+  box-shadow: 0 4px 14px rgba(15, 44, 32, 0.06);
+}
+[data-theme='light'] .hero-fund-card:hover {
+  border-color: #126744;
+  box-shadow: 0 10px 24px rgba(18, 103, 68, 0.14);
+}
+[data-theme='light'] .hero-fund-card-accent {
+  border-color: #126744;
+  background: linear-gradient(180deg, #eef8f2 0%, #dff1e7 100%);
+}
+[data-theme='light'] .hero-fund-val {
+  color: #0e583a;
+}
+[data-theme='light'] .hero-fund-title {
+  color: #13261f;
+}
+[data-theme='light'] .hero-fund-desc {
+  color: #364e44;
+}
+
+.hero-funds-note {
+  margin: 10px 0 0;
+  font-size: 0.69rem;
+  line-height: 1.48;
+  color: var(--text-dim);
+}
+
+/* Bottom Homepage Section: Funds We Have Managed */
+.funds-managed-section {
+  position: relative;
+  background: radial-gradient(ellipse 80% 60% at 50% 0%, rgba(40, 106, 198, 0.16) 0%, rgba(6, 17, 36, 0.92) 70%);
+  border-top: 1px solid rgba(104, 168, 255, 0.22);
+  border-bottom: 1px solid rgba(104, 168, 255, 0.16);
+}
+[data-theme='light'] .funds-managed-section {
+  background: radial-gradient(ellipse 80% 60% at 50% 0%, rgba(18, 103, 68, 0.09) 0%, #edf6f1 70%);
+  border-top-color: #c2dacd;
+  border-bottom-color: #c2dacd;
+}
+.funds-managed-header {
+  text-align: center;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: visible !important;
+}
+.funds-managed-header .badge-eyebrow {
+  margin-inline: auto;
+}
+.funds-managed-header .section-lead {
+  text-align: center;
+  margin-inline: auto;
+}
+
+.funds-tier-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(18px, 2.2vw, 28px);
+  max-width: 1120px;
+  margin: 0 auto 30px;
+}
+.funds-tier-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: clamp(26px, 3vw, 38px) clamp(20px, 2.4vw, 30px);
+  border-radius: 20px;
+  border: 1px solid rgba(104, 168, 255, 0.26);
+  background: linear-gradient(180deg, rgba(14, 32, 62, 0.88) 0%, rgba(8, 20, 40, 0.95) 100%);
+  transition: transform 0.25s var(--ease-spring), border-color 0.2s ease, box-shadow 0.25s ease;
+}
+.funds-tier-card:hover {
+  transform: translateY(-4px);
+  border-color: rgba(104, 168, 255, 0.62);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.34);
+}
+.funds-tier-card-featured {
+  border-color: rgba(104, 168, 255, 0.56);
+  background: linear-gradient(180deg, rgba(22, 54, 102, 0.92) 0%, rgba(10, 24, 48, 0.98) 100%);
+}
+.funds-tier-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 24px;
+  right: 24px;
+  height: 3px;
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(90deg, transparent, #68a8ff, transparent);
+  opacity: 0.7;
+}
+.funds-tier-step {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #9ec8ff;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(104, 168, 255, 0.32);
+  background: rgba(104, 168, 255, 0.1);
+  margin-bottom: 16px;
+}
+.funds-tier-val {
+  font-family: var(--font-display);
+  font-size: clamp(2.35rem, 3.8vw, 3.45rem);
+  font-weight: 800;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 10px;
+  white-space: nowrap;
+}
+.funds-tier-title {
+  font-size: 1.14rem;
+  font-weight: 700;
+  color: #f3f7fc;
+  margin: 0 0 10px;
+}
+.funds-tier-desc {
+  font-size: 0.9rem;
+  line-height: 1.62;
+  color: #c2d1e4;
+  margin: 0;
+  max-width: 34ch;
+}
+
+[data-theme='light'] .funds-tier-card {
+  background: #ffffff;
+  border-color: #c0d8cb;
+  box-shadow: 0 12px 30px rgba(15, 44, 32, 0.07);
+}
+[data-theme='light'] .funds-tier-card:hover {
+  border-color: #126744;
+  box-shadow: 0 20px 42px rgba(18, 103, 68, 0.15);
+}
+[data-theme='light'] .funds-tier-card-featured {
+  border-color: #126744;
+  background: linear-gradient(180deg, #ffffff 0%, #e9f6ef 100%);
+}
+[data-theme='light'] .funds-tier-card::before {
+  background: linear-gradient(90deg, transparent, #126744, transparent);
+}
+[data-theme='light'] .funds-tier-step {
+  color: #0e583a;
+  background: #e8f5ee;
+  border-color: #a9ceb9;
+}
+[data-theme='light'] .funds-tier-val {
+  background: none;
+  -webkit-text-fill-color: #0e583a;
+  color: #0e583a;
+}
+[data-theme='light'] .funds-tier-title {
+  color: #13261f;
+}
+[data-theme='light'] .funds-tier-desc {
+  color: #354c42;
+}
+
+.funds-cred-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 10px;
+  max-width: 1040px;
+  margin: 0 auto 28px;
+}
+.funds-cred-ribbon span {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(16, 36, 68, 0.72);
+  border: 1px solid rgba(104, 168, 255, 0.25);
+  color: #dce9f9;
+  white-space: nowrap;
+}
+[data-theme='light'] .funds-cred-ribbon span {
+  background: #ffffff;
+  border-color: #bdd6c8;
+  color: #174330;
+}
+
+.funds-managed-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.funds-managed-note {
+  max-width: 820px;
+  margin: 0 auto;
+  text-align: center;
+  font-size: 0.75rem;
+  line-height: 1.58;
+  color: var(--text-dim);
+}
+
+@media (max-width: 900px) {
+  .funds-tier-grid {
+    grid-template-columns: 1fr;
+    max-width: 560px;
+  }
+}
+@media (max-width: 600px) {
+  .hero-funds-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .hero-fund-card {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 10px;
+    padding: 12px 14px;
+  }
+  .hero-fund-val {
+    font-size: 1.45rem;
+  }
+  .hero-fund-desc {
+    flex: 1 0 100%;
+  }
+  .hero-funds-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .funds-cred-ribbon span {
+    white-space: normal;
+    text-align: center;
+  }
+  .funds-managed-cta .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
