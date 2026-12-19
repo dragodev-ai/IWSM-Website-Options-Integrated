@@ -49,10 +49,12 @@
     el.querySelector('#iwsm-cookie-essential').addEventListener('click', () => {
       saveConsent(false);
       el.hidden = true;
+      if (window.IWSMFeedback) window.IWSMFeedback.success('Saved: Essential cookies only.');
     });
     el.querySelector('#iwsm-cookie-accept').addEventListener('click', () => {
       saveConsent(true);
       el.hidden = true;
+      if (window.IWSMFeedback) window.IWSMFeedback.success('Saved: All cookie preferences accepted.');
     });
     return el;
   }

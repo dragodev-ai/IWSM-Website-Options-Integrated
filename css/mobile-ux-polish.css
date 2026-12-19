@@ -1,0 +1,305 @@
+/* IWSM Global Mobile Optimization, Zero Horizontal Scroll, Universal Mobile Menu & Feedback Toasts */
+
+html,
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+img,
+video,
+iframe {
+  max-width: 100%;
+}
+
+/* Global Accessible Success & Error Feedback Toast */
+.iwsm-feedback-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 22px;
+  z-index: 10020;
+  max-width: min(400px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 14px 36px rgba(2, 6, 23, 0.28);
+  border: 1px solid transparent;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.iwsm-feedback-toast[hidden] {
+  display: none;
+}
+
+.iwsm-feedback-toast.is-success {
+  background: #065f46;
+  color: #ffffff;
+  border-color: #10b981;
+}
+
+.iwsm-feedback-toast.is-error {
+  background: #991b1b;
+  color: #ffffff;
+  border-color: #f87171;
+}
+
+.iwsm-feedback-toast.is-info {
+  background: #1e3a8a;
+  color: #ffffff;
+  border-color: #60a5fa;
+}
+
+.iwsm-inline-error {
+  margin: 8px 0 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.12);
+  border: 1px solid rgba(220, 38, 38, 0.45);
+  color: #b91c1c;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .iwsm-inline-error,
+:root:not([data-theme="light"]) .iwsm-home .iwsm-inline-error {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+/* Universal Mobile Menu Toggle Button (shown on <= 960px on secondary pages) */
+.iwsm-mob-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.iwsm-mob-toggle svg {
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+}
+
+.iwsm-mob-backdrop,
+.drawer-backdrop {
+  z-index: 10040 !important;
+}
+
+.iwsm-mob-drawer,
+.mobile-nav-drawer {
+  z-index: 10050 !important;
+}
+
+/* Prevent floating corner widgets from overlapping open mobile navigation drawers */
+body:has(.mobile-nav-drawer.open) .theme-switch-panel,
+body:has(.mobile-nav-drawer.open) .floating-calc-dock,
+body:has(.mobile-nav-drawer.open) #iwsm-music,
+body:has(.iwsm-mob-drawer:not([hidden])) .theme-switch-panel,
+body:has(.iwsm-mob-drawer:not([hidden])) #iwsm-music {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.iwsm-mob-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+.iwsm-mob-backdrop[hidden] {
+  display: none;
+}
+
+.iwsm-mob-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(320px, 88vw);
+  background: #ffffff;
+  color: #0f172a;
+  border-left: 1px solid #dbe3ee;
+  box-shadow: -12px 0 38px rgba(15, 23, 42, 0.25);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+[data-theme="dark"] .iwsm-mob-drawer,
+:root:not([data-theme="light"]) body.iwsm-reviews .iwsm-mob-drawer {
+  background: #0d1526;
+  color: #f1f5f9;
+  border-left-color: #23324d;
+}
+
+.iwsm-mob-drawer[hidden] {
+  display: none;
+}
+
+.iwsm-mob-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.28);
+  margin-bottom: 14px;
+}
+
+.iwsm-mob-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  text-decoration: none;
+  color: inherit;
+  font-weight: 800;
+  font-size: 0.94rem;
+}
+
+.iwsm-mob-brand img {
+  height: 34px;
+  width: auto;
+}
+
+.iwsm-mob-close {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: transparent;
+  color: inherit;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.iwsm-mob-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.iwsm-mob-links a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  text-decoration: none;
+  color: inherit;
+  font-size: 0.94rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.iwsm-mob-links a:hover,
+.iwsm-mob-links a[aria-current="page"] {
+  background: rgba(37, 99, 235, 0.14);
+  border-color: rgba(37, 99, 235, 0.4);
+  color: #1d4ed8;
+}
+
+[data-theme="dark"] .iwsm-mob-links a:hover,
+[data-theme="dark"] .iwsm-mob-links a[aria-current="page"],
+:root:not([data-theme="light"]) body.iwsm-reviews .iwsm-mob-links a:hover,
+:root:not([data-theme="light"]) body.iwsm-reviews .iwsm-mob-links a[aria-current="page"] {
+  color: #93c5fd;
+}
+
+.iwsm-mob-contact {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.iwsm-mob-contact a.iwsm-mob-phone,
+.iwsm-mob-contact a.iwsm-mob-mail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  color: inherit;
+  text-decoration: none;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.iwsm-mob-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 11px 16px;
+  border-radius: 10px;
+  background: #1d4ed8;
+  color: #ffffff !important;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+
+@media (max-width: 960px) {
+  .iwsm-mob-toggle {
+    display: inline-flex;
+  }
+  /* Collapse desktop link lists cleanly on secondary pages when mobile drawer is available */
+  .lab-header nav a,
+  .hdr .nav a,
+  body.iwsm-reviews .site-header .nav-links {
+    display: none !important;
+  }
+  .lab-header nav,
+  .hdr .nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  body.iwsm-reviews .site-header .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .lab-header {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+  .lab-collaboration {
+    display: none !important;
+  }
+  .iwsm-feedback-toast {
+    left: 12px;
+    right: 12px;
+    bottom: 14px;
+  }
+}

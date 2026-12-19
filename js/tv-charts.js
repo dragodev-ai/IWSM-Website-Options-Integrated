@@ -1581,14 +1581,23 @@
     // Price alerts form
     $('tvc-alert-form').addEventListener('submit', e => {
       e.preventDefault();
-      const price = Number($('tvc-alert-price').value);
+      const priceEl = $('tvc-alert-price');
+      const price = Number(priceEl.value);
       const cond = $('tvc-alert-cond').value;
-      if (!Number.isFinite(price) || price <= 0) return;
+      if (!Number.isFinite(price) || price <= 0) {
+        priceEl.setAttribute('aria-invalid', 'true');
+        priceEl.focus();
+        if (window.IWSMFeedback) window.IWSMFeedback.error('Enter a valid target price greater than 0.');
+        else showToast('Error: enter a valid target price greater than 0.');
+        return;
+      }
+      priceEl.removeAttribute('aria-invalid');
       state.alerts.push({ symbol: state.symbol, cond, price, triggered: false });
       saveAlerts();
-      $('tvc-alert-price').value = '';
+      priceEl.value = '';
       renderAlerts();
-      showToast(`Alert set: ${state.symbol} ${cond} ${fmtPlain(price)}`);
+      if (window.IWSMFeedback) window.IWSMFeedback.success(`Alert set: ${state.symbol} ${cond} ${fmtPlain(price)}`);
+      else showToast(`Alert set: ${state.symbol} ${cond} ${fmtPlain(price)}`);
     });
 
     // Strategy Editor & Tester

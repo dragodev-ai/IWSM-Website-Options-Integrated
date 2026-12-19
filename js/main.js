@@ -933,18 +933,54 @@
   });
 
   // Calculation Engine
+  function setCalcError(msg) {
+    let errEl = document.getElementById('calc-validation-error');
+    if (!errEl && calcSlInput && calcSlInput.closest('.calc-inputs-col')) {
+      errEl = document.createElement('p');
+      errEl.id = 'calc-validation-error';
+      errEl.className = 'iwsm-inline-error';
+      errEl.setAttribute('role', 'alert');
+      calcSlInput.closest('.calc-inputs-col').appendChild(errEl);
+    }
+    if (!errEl) return;
+    if (msg) {
+      errEl.textContent = msg;
+      errEl.hidden = false;
+    } else {
+      errEl.textContent = '';
+      errEl.hidden = true;
+    }
+  }
+
   function calculatePositionSizing() {
     if (!calcCapitalInput || !calcRiskPctInput || !calcEntryInput || !calcSlInput) return;
 
-    const capital = Math.max(1000, parseFloat(calcCapitalInput.value) || 100000);
+    const rawCap = parseFloat(calcCapitalInput.value);
+    const rawEntry = parseFloat(calcEntryInput.value);
+    const rawSl = parseFloat(calcSlInput.value);
+    if (!Number.isFinite(rawCap) || rawCap < 1000) {
+      setCalcError('Please enter trading capital of at least ₹1,000.');
+      return;
+    }
+    if (!Number.isFinite(rawEntry) || rawEntry <= 0 || !Number.isFinite(rawSl) || rawSl <= 0) {
+      setCalcError('Entry price and Stop-Loss price must be greater than 0.');
+      return;
+    }
+    if (Math.abs(rawEntry - rawSl) < 0.05) {
+      setCalcError('Stop-Loss price must be different from Entry price to compute position size.');
+      return;
+    }
+    setCalcError('');
+
+    const capital = rawCap;
     const riskPct = parseFloat(calcRiskPctInput.value) || 2.0;
     if (calcRiskPctVal) calcRiskPctVal.textContent = `${riskPct.toFixed(1)}%`;
 
     const instrumentKey = calcInstrumentSelect ? calcInstrumentSelect.value : 'nifty';
     const lotSize = instrumentLotSizes[instrumentKey] || 1;
 
-    const entry = parseFloat(calcEntryInput.value) || 23350;
-    const sl = parseFloat(calcSlInput.value) || 23300;
+    const entry = rawEntry;
+    const sl = rawSl;
 
     const pointRisk = Math.max(0.1, Math.abs(entry - sl));
     const isLong = entry >= sl;
@@ -1062,12 +1098,13 @@ Generated via IWSM Risk Discipline Engine (Jaipur)`;
       navigator.clipboard.writeText(copyText).then(() => {
         calcCopyBtn.textContent = '✓ Copied Setup!';
         calcCopyBtn.classList.add('btn-gold');
+        if (window.IWSMFeedback) window.IWSMFeedback.success('Trade setup copied to clipboard.');
         setTimeout(() => {
           calcCopyBtn.textContent = '📋 Copy Setup';
           calcCopyBtn.classList.remove('btn-gold');
         }, 2200);
       }).catch(() => {
-        alert('Trade setup copied to your clipboard!');
+        if (window.IWSMFeedback) window.IWSMFeedback.error('Clipboard access blocked — please select and copy the setup manually.');
       });
     });
   }

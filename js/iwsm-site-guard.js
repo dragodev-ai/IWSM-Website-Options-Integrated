@@ -86,4 +86,40 @@
   });
 
   window.IWSMAnalytics = { track, isEnabled: () => analyticsConsented };
+
+  // 3. Global Accessible Success / Error Toast Feedback Helper
+  let toastEl = null;
+  let toastTimer = null;
+  function showFeedback(kind, message) {
+    try {
+      if (!toastEl) {
+        toastEl = document.createElement('div');
+        toastEl.id = 'iwsm-feedback-toast';
+        toastEl.className = 'iwsm-feedback-toast';
+        toastEl.hidden = true;
+        document.body.appendChild(toastEl);
+      }
+      const isErr = kind === 'error';
+      toastEl.setAttribute('role', isErr ? 'alert' : 'status');
+      toastEl.setAttribute('aria-live', isErr ? 'assertive' : 'polite');
+      toastEl.className = 'iwsm-feedback-toast ' + (isErr ? 'is-error' : kind === 'info' ? 'is-info' : 'is-success');
+      toastEl.textContent = (isErr ? '⚠ ' : kind === 'info' ? 'ℹ ' : '✓ ') + String(message || '');
+      toastEl.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { if (toastEl) toastEl.hidden = true; }, isErr ? 4500 : 3000);
+    } catch {}
+  }
+  window.IWSMFeedback = {
+    success: msg => showFeedback('success', msg),
+    error: msg => showFeedback('error', msg),
+    info: msg => showFeedback('info', msg),
+  };
+
+  // 4. Automatic Copyright Year Sync
+  function syncCopyrightYear() {
+    const yr = String(Math.max(2026, new Date().getFullYear()));
+    document.querySelectorAll('[data-iwsm-year]').forEach(el => { el.textContent = yr; });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncCopyrightYear);
+  else syncCopyrightYear();
 })();

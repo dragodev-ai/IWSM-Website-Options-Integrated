@@ -30,6 +30,7 @@
   <link rel="manifest" href="site.webmanifest">
   <meta name="theme-color" content="#1d57e8">
   <link rel="stylesheet" href="css/cookie-consent.css?v=20261219-prod1">
+  <link rel="stylesheet" href="css/mobile-ux-polish.css?v=20261219-ux1">
   <style>
     :root {
       --bg: #f8fafc;
@@ -156,6 +157,16 @@
     </div>
   </main>
 
+  <footer style="max-width:1120px;margin:0 auto;padding:20px 20px 44px;border-top:1px solid var(--line);color:var(--muted);font-size:0.84rem;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;">
+    <span>© <span data-iwsm-year>2026</span> Institute of World Stock Market (IWSM) Jaipur. All rights reserved.</span>
+    <span>
+      <a href="tel:+918107911127" style="color:inherit;">+91 81079 11127</a> ·
+      <a href="mailto:iwsm.official.global@gmail.com" style="color:inherit;">iwsm.official.global@gmail.com</a> ·
+      <a href="terms.html" style="color:inherit;">Terms &amp; Privacy</a> ·
+      <a href="#cookies" data-cookie-settings style="color:inherit;">Cookie Settings</a>
+    </span>
+  </footer>
+
   <script>
     (() => {
       const BASE = 'https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/';
@@ -210,10 +221,18 @@
       });
       document.getElementById('sp-copy').addEventListener('click', () => {
         const u = PAGES[cur].url;
-        navigator.clipboard?.writeText(u).catch(() => {});
         const btn = document.getElementById('sp-copy');
-        btn.textContent = 'Copied URL ✓';
-        setTimeout(() => { btn.textContent = 'Copy Share URL'; }, 1800);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(u).then(() => {
+            btn.textContent = 'Copied URL ✓';
+            if (window.IWSMFeedback) window.IWSMFeedback.success('Share URL copied to clipboard.');
+            setTimeout(() => { btn.textContent = 'Copy Share URL'; }, 1800);
+          }).catch(() => {
+            if (window.IWSMFeedback) window.IWSMFeedback.error('Could not copy automatically. Copy the URL shown in the preview card.');
+          });
+        } else if (window.IWSMFeedback) {
+          window.IWSMFeedback.error('Clipboard is unavailable in this browser.');
+        }
       });
       render('home');
 
@@ -230,6 +249,7 @@
       });
     })();
   </script>
+  <script src="js/mobile-menu.js?v=20261219-ux1" defer></script>
   <script src="js/cookie-consent.js?v=20261219-prod1" defer></script>
 </body>
 
