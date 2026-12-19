@@ -433,7 +433,7 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
     parsed = urlsplit(redirect)
     origin = parsed.scheme + '://' + parsed.netloc
     secure = parsed.scheme == 'https'
-    allowed_origins = {origin}
+    allowed_origins = {origin, 'https://dragodev-ai.github.io'}
     if parsed.hostname in ('127.0.0.1', 'localhost'):
         port_part = f':{parsed.port}' if parsed.port else ''
         allowed_origins.update({

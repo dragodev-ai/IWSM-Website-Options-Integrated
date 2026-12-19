@@ -94,9 +94,12 @@ const quote = optionalRequire(root + '/netlify/functions/marketstack-quotes.js')
 const indianReference = optionalRequire(root + '/netlify/functions/bharatstock-reference.js')?.handler || retiredHandler;
 const mime = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.mp4': 'video/mp4', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.csv': 'text/csv; charset=utf-8' };
 
+const DEFAULT_TRUSTED_ORIGINS = new Set(['https://dragodev-ai.github.io']);
+
 function isAllowedOrigin(origin) {
   if (!origin || origin === 'null') return false;
   if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
+  if (DEFAULT_TRUSTED_ORIGINS.has(origin.toLowerCase())) return true;
   const extras = (process.env.IWSM_ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
   return extras.includes(origin);
 }
@@ -108,6 +111,9 @@ function applyLoopbackCors(req, res) {
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Admin-Secret');
+    if ((req.headers['access-control-request-private-network'] || '').toLowerCase() === 'true') {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
     res.setHeader('Vary', 'Origin');
   }
 }

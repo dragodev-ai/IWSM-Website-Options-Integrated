@@ -131,7 +131,8 @@
       if (customApiBase) candidates.push(customApiBase);
       if (isLocalHost()) candidates.push('');
       else if (isFileProto()) candidates.push('http://127.0.0.1:4174', 'http://localhost:4174');
-      else if (!isGithubPages()) candidates.push('');
+      else if (isGithubPages()) candidates.push('http://127.0.0.1:4174', 'http://localhost:4174');
+      else candidates.push('');
 
       for (const cand of candidates) {
         const res = await testEndpoint(cand);
@@ -240,8 +241,8 @@
       if (!enabled || document.hidden) return;
       if (now < nextAllowedTickAt) return;
       if (!backendConnected) {
-        // Re-probe configured custom backend every 15s if it was temporarily down
-        if (customApiBase && backendProbed && now - lastSyncWallMs > 15000) {
+        // Re-probe local/custom live backend every 10s so starting the live server upgrades automatically
+        if (backendProbed && now - lastSyncWallMs > 10000) {
           lastSyncWallMs = now;
           probeBackend(true);
         }
@@ -295,7 +296,7 @@
   }
 
   async function refreshNow(manual = true) {
-    if (!backendConnected && (customApiBase || isLocalHost() || isFileProto())) {
+    if (!backendConnected) {
       await probeBackend(true);
     }
     return runTick(manual);

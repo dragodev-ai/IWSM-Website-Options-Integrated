@@ -130,15 +130,17 @@
   }
 
   function apiUrl(path) {
-    if (window.IWSMLiveConfig && typeof window.IWSMLiveConfig.apiUrl === 'function') {
-      return window.IWSMLiveConfig.apiUrl(path);
+    if (window.IWSMLiveSync && typeof window.IWSMLiveSync.getApiBase === 'function') {
+      const base = window.IWSMLiveSync.getApiBase() || '';
+      return base + path;
     }
     return path;
   }
 
   function canUseLiveBackend() {
-    if (window.IWSMLiveConfig && typeof window.IWSMLiveConfig.hasBackend === 'function') {
-      return window.IWSMLiveConfig.hasBackend();
+    if (window.IWSMLiveSync && typeof window.IWSMLiveSync.hasLiveBackend === 'function') {
+      if (window.IWSMLiveSync.hasLiveBackend()) return true;
+      if (window.IWSMLiveSync.getApiBase && window.IWSMLiveSync.getApiBase()) return true;
     }
     return /^(localhost|127\.0\.0\.1)$/i.test(location.hostname);
   }
@@ -322,10 +324,13 @@
   }
 
   async function fetchBackendCandles(symbol, market, tf, limit = 500) {
+    if (window.IWSMLiveSync?.probeBackend && !window.IWSMLiveSync.getStatus?.()?.probed) {
+      await window.IWSMLiveSync.probeBackend(false);
+    }
     if (!canUseLiveBackend()) return null;
     try {
       const url = apiUrl(`/api/charts/candles?symbol=${encodeURIComponent(symbol)}&market=${encodeURIComponent(market || 'auto')}&tf=${encodeURIComponent(tf)}&limit=${limit}`);
-      const r = await fetch(url, { cache: 'no-store' });
+      const r = await fetch(url, { cache: 'no-store', credentials: 'omit' });
       if (!r.ok) return null;
       const data = await r.json();
       if (data && Array.isArray(data.candles) && data.candles.length) {
@@ -1725,6 +1730,15 @@
         }
       }, { intervalMs: 1000 });
     }
+
+    window.addEventListener('iwsm:live-api-changed', e => {
+      if (e && e.detail && e.detail.connected && state.mounted) {
+        if (state.symbolInfo.market !== 'crypto') {
+          selectSymbol(state.symbol, state.symbolInfo.market);
+        }
+        refreshQuotes();
+      }
+    });
 
     // Initial render
     buildMainChart();

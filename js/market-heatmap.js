@@ -1181,7 +1181,7 @@
     }
 
     async function fetchHeatmapJson(path, init) {
-      if (root.IWSMLiveSync?.getCustomApiBase?.() && !apiBase) {
+      if (!apiBase && (!root.IWSMLiveSync?.getStatus?.()?.probed || root.IWSMLiveSync?.hasLiveBackend?.() || root.IWSMLiveSync?.getCustomApiBase?.())) {
         await probeLocalHeatmapBackend();
       }
       if (isStaticOnly()) {
@@ -1233,7 +1233,7 @@
       if (!isFile) {
         try {
           if (path.startsWith('universes')) {
-            const r = await fetch('assets/heatmap-cache/universes.json?v=20261216-live3');
+            const r = await fetch('assets/heatmap-cache/universes.json?v=20261219-live4');
             if (r.ok) {
               usingStaticBundle = true;
               return await r.json();
@@ -1241,7 +1241,7 @@
           } else if (path.startsWith('securities')) {
             const u = new URL(path, 'https://iwsm.local').searchParams.get('universe') || 'NIFTY 50';
             const slug = u.replace(/[^A-Za-z0-9]+/g, '_');
-            const r = await fetch(`assets/heatmap-cache/universe-${slug}.json?v=20261216-live3`);
+            const r = await fetch(`assets/heatmap-cache/universe-${slug}.json?v=20261219-live4`);
             if (r.ok) {
               usingStaticBundle = true;
               return await r.json();
@@ -1350,6 +1350,9 @@
     }
 
     async function connectWebSocket() {
+      if (!apiBase && !root.IWSMLiveSync?.getStatus?.()?.probed) {
+        await probeLocalHeatmapBackend();
+      }
       if (isStaticOnly()) {
         loadUniverseHttp(prefs.universe, false);
         return;

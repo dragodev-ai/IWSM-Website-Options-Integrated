@@ -15,9 +15,12 @@ const ALLOWED_WS_UPGRADE_HEADERS = new Set([
   'origin',
 ]);
 
+const DEFAULT_TRUSTED_ORIGINS = new Set(['https://dragodev-ai.github.io']);
+
 function isAllowedOrigin(origin) {
   if (!origin || origin === 'null') return false;
   if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
+  if (DEFAULT_TRUSTED_ORIGINS.has(origin.toLowerCase())) return true;
   const extras = (process.env.IWSM_ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
   return extras.includes(origin);
 }

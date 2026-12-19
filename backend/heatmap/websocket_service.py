@@ -23,6 +23,7 @@ MAX_WS_FRAME_BYTES = 4096
 WS_RATE_WINDOW_SEC = 10.0
 WS_MAX_MSGS_PER_WINDOW = 15
 _LOOPBACK_ORIGIN_RE = re.compile(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$", re.IGNORECASE)
+_DEFAULT_ALLOWED_WS_ORIGINS = {"https://dragodev-ai.github.io"}
 
 
 def _is_allowed_ws_origin(origin: str | None, fetch_site: str | None) -> bool:
@@ -32,6 +33,8 @@ def _is_allowed_ws_origin(origin: str | None, fetch_site: str | None) -> bool:
     cleaned = origin.strip()
     if cleaned.lower() == "null":
         return False
+    if cleaned.lower() in _DEFAULT_ALLOWED_WS_ORIGINS:
+        return True
     if _LOOPBACK_ORIGIN_RE.match(cleaned) and not is_cross:
         return True
     extras = os.getenv("IWSM_ALLOWED_ORIGINS", "")
