@@ -493,7 +493,8 @@
             </div>
 
             <div class="hm-dialog-actions">
-              <button type="button" class="primary" id="hm-dlg-open-sim">Open in Options Simulator</button>
+              <button type="button" class="primary" id="hm-dlg-open-chart">Open Live Chart</button>
+              <button type="button" id="hm-dlg-open-sim">Open in Options Simulator</button>
               <button type="button" id="hm-dlg-open-builder">Open in Strategy Builder</button>
               <button type="button" id="hm-dlg-open-iv">Open IV Chart</button>
               <button type="button" id="hm-dlg-watch">☆ Add to Watchlist</button>
@@ -1552,6 +1553,15 @@
           saveWatchlist(watchlist);
           el('dlg-watch').textContent = watchlist.includes(s.symbol) ? '★ In Watchlist (Remove)' : '☆ Add to Watchlist';
           renderWatchlistBar();
+        };
+
+        el('dlg-open-chart').onclick = () => {
+          dlg.close();
+          if (root.IWSMCharts?.openSymbol) {
+            root.IWSMCharts.openSymbol(s.symbol, 'india');
+          } else {
+            root.location.href = 'market-analysis.html#charts/' + encodeURIComponent(s.symbol);
+          }
         };
 
         el('dlg-open-sim').onclick = () => {

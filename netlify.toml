@@ -15,14 +15,35 @@
   status = 200
 
 [[redirects]]
+  from = "/charts"
+  to = "/market-analysis.html#market-charts"
+  status = 301
+
+[[redirects]]
+  from = "/terms"
+  to = "/terms.html"
+  status = 200
+
+[[redirects]]
+  from = "/social-preview"
+  to = "/social-preview.html"
+  status = 200
+
+[[redirects]]
   from = "/api/aliceblue/*"
   to = "/.netlify/functions/aliceblue-public?route=:splat"
   status = 200
 
-# Security & performance headers
+[[redirects]]
+  from = "/*"
+  to = "/404.html"
+  status = 404
+
+# Security, HTTPS HSTS & performance headers
 [[headers]]
   for = "/*"
   [headers.values]
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains; preload"
     X-Frame-Options = "SAMEORIGIN"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"

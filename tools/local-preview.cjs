@@ -92,7 +92,7 @@ const finstack = optionalRequire(root + '/netlify/functions/finstack-data.js')?.
 const stockMarket = optionalRequire(root + '/netlify/functions/indian-stock-market.js')?.handler || retiredHandler;
 const quote = optionalRequire(root + '/netlify/functions/marketstack-quotes.js')?.handler || retiredHandler;
 const indianReference = optionalRequire(root + '/netlify/functions/bharatstock-reference.js')?.handler || retiredHandler;
-const mime = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.mp4': 'video/mp4', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.csv': 'text/csv; charset=utf-8' };
+const mime = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.mp4': 'video/mp4', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.csv': 'text/csv; charset=utf-8' };
 
 function isAllowedOrigin(origin) {
   if (!origin || origin === 'null') return false;
@@ -117,7 +117,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/.netlify/functions/')) {
     applyLoopbackCors(req, res);
-    if (req.method === 'OPTIONS' && !url.pathname.startsWith('/api/aliceblue/') && !url.pathname.startsWith('/api/heatmap/')) {
+    if (req.method === 'OPTIONS' && !url.pathname.startsWith('/api/aliceblue/') && !url.pathname.startsWith('/api/heatmap/') && !url.pathname.startsWith('/api/charts/')) {
       res.writeHead(204);
       return res.end();
     }
@@ -127,6 +127,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/.netlify/functions/notify-whatsapp') return whatsappRoute(req, res);
   if (url.pathname.startsWith('/api/aliceblue/')) return require('./aliceblue-preview-proxy.cjs')(req, res, url);
   if (url.pathname.startsWith('/api/heatmap/')) return require('./heatmap-preview-proxy.cjs').httpProxy(req, res, url);
+  if (url.pathname.startsWith('/api/charts/')) return require('./heatmap-preview-proxy.cjs').httpProxy(req, res, url);
   if (url.pathname === '/api/algo-strategy') return require('./algo-strategy-handler.cjs')(req, res);
   if (url.pathname === '/api/bhav-analysis') {
     const bhav = optionalRequire('./bhav-analysis-handler.cjs');
@@ -149,9 +150,17 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/.netlify/functions/bharatstock-reference') { const result = await indianReference({ httpMethod: req.method, queryStringParameters: Object.fromEntries(url.searchParams) }); res.writeHead(result.statusCode, result.headers); return res.end(result.body); }
   let pathname; try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
   if (pathname === '/') pathname = '/index.html';
-  const allowed = /^\/(index\.html|reviews\.html|strategy-builder\.html|market-analysis\.html|robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|(?:css|js|assets|BANNERS)\/[^\\]*)$/i.test(pathname) && !pathname.split('/').some(part => part.startsWith('.'));
+  const allowed = /^\/(index\.html|reviews\.html|strategy-builder\.html|market-analysis\.html|terms\.html|404\.html|social-preview\.html|favicon\.ico|apple-touch-icon\.png|site\.webmanifest|robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|(?:css|js|assets|BANNERS)\/[^\\]*)$/i.test(pathname) && !pathname.split('/').some(part => part.startsWith('.'));
   const target = path.resolve(root, '.' + pathname);
-  if (!allowed || !target.toLowerCase().startsWith(path.resolve(root).toLowerCase() + path.sep)) { res.writeHead(404); return res.end('Not found'); }
+  if (!allowed || !target.toLowerCase().startsWith(path.resolve(root).toLowerCase() + path.sep)) {
+    const custom404 = path.join(root, '404.html');
+    if (fs.existsSync(custom404) && (req.headers.accept || '').includes('text/html')) {
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return fs.createReadStream(custom404).pipe(res);
+    }
+    res.writeHead(404);
+    return res.end('Not found');
+  }
   try { const stat = fs.statSync(target); if (!stat.isFile()) throw Error(); res.writeHead(200, { 'Content-Type': mime[path.extname(target).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()' }); fs.createReadStream(target).pipe(res); } catch { res.writeHead(404); res.end('Not found'); }
   } catch (err) {
     if (!res.headersSent) { res.writeHead(500, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify({ detail: 'Internal preview error' })); }

@@ -110,7 +110,7 @@ function parseRequest(event) {
   const name=string(data.full_name),rawPhone=string(data.phone),course=string(data.course),email=data.email===undefined?'':string(data.email);
   const mobile=rawPhone.replace(/[\s()-]/g,'').match(/^(?:\+?91)?([6-9]\d{9})$/);
   const hasControls=value=>/[\u0000-\u001f\u007f]/.test(value);
-  if(data['bot-field']||name.length<2||name.length>120||!/[\p{L}]/u.test(name)||hasControls(name)||rawPhone.length>32||!mobile||
+  if(data['bot-field']||data.website_url||(typeof data.fill_ms==='number'&&data.fill_ms<800)||name.length<2||name.length>120||!/[\p{L}]/u.test(name)||hasControls(name)||rawPhone.length>32||!mobile||
     (data.email!==undefined&&typeof data.email!=='string')||email.length>254||hasControls(email)||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||
     !course||course.length>300||hasControls(course)||typeof data.submission_id!=='string'||!UUID_V4.test(data.submission_id))return {error:400};
   return {data:{full_name:name,phone:mobile[1],email,course,submission_id:data.submission_id.toLowerCase()}};

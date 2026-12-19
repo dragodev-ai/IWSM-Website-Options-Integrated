@@ -1048,6 +1048,15 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
         install_iv_chart(app, prefix=PREFIX, nse_archive=nse_archive, parquet_store=parquet_store)
     except Exception as _iv_exc:
         log_event('warning', 'iv_chart_init_skipped', error=str(_iv_exc))
+    try:
+        import sys as _sys_ch
+        _root_ch = str(Path(__file__).resolve().parent.parent.parent)
+        if _root_ch not in _sys_ch.path:
+            _sys_ch.path.insert(0, _root_ch)
+        from backend.charts.charts_router import install_charts
+        install_charts(app, transport=transport)
+    except Exception as _ch_exc:
+        log_event('warning', 'charts_init_skipped', error=str(_ch_exc))
     log_event(
         'info',
         'market_data_service_initialized',

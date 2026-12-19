@@ -235,6 +235,18 @@
     var courseSelect = form.querySelector('select');
     var submitButton = form.querySelector('button[type="submit"]');
     var trap = form.querySelector('[name="bot-field"]');
+    var secondaryTrap = form.querySelector('[name="website_url"]');
+    if (!secondaryTrap) {
+      secondaryTrap = document.createElement('input');
+      secondaryTrap.type = 'text';
+      secondaryTrap.name = 'website_url';
+      secondaryTrap.tabIndex = -1;
+      secondaryTrap.autocomplete = 'off';
+      secondaryTrap.setAttribute('aria-hidden', 'true');
+      secondaryTrap.style.cssText = 'position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+      form.appendChild(secondaryTrap);
+    }
+    var formLoadedAt = Date.now();
     var inputs = [nameInput, phoneInput, emailInput, courseSelect];
     var pending = false;
     var retryFingerprint = '';
@@ -255,6 +267,24 @@
       var describedBy = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
       if (describedBy.indexOf(status.id) === -1) describedBy.push(status.id);
       input.setAttribute('aria-describedby', describedBy.join(' '));
+      input.addEventListener('input', function () {
+        if (input.getAttribute('aria-invalid') === 'true') input.removeAttribute('aria-invalid');
+      });
+      input.addEventListener('blur', function () {
+        if (input === nameInput && input.value.trim() && (input.value.trim().length < 2 || !/[a-zA-Z\u0900-\u097F]/.test(input.value))) {
+          input.setAttribute('aria-invalid', 'true');
+          setStatus('Please enter your full name (at least 2 letters).', true);
+        } else if (input === phoneInput && input.value.trim()) {
+          var cleanPh = input.value.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+          if (!/^[6-9]\d{9}$/.test(cleanPh)) {
+            input.setAttribute('aria-invalid', 'true');
+            setStatus('Please enter a valid 10-digit Indian mobile number starting with 6–9.', true);
+          }
+        } else if (input === emailInput && input.value.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.value.trim())) {
+          input.setAttribute('aria-invalid', 'true');
+          setStatus('Please enter a valid email address, or leave this optional field blank.', true);
+        }
+      });
     });
 
     function setStatus(message, isError) {
@@ -284,8 +314,23 @@
       var submittedDetails = currentDetails();
       var name = submittedDetails[0], phone = submittedDetails[1], email = submittedDetails[2], course = submittedDetails[3];
 
-      if (!name || name.length > 120) return invalid(nameInput, 'Please enter your full name (up to 120 characters).');
-      if (!/^[6-9]\d{9}$/.test(phone)) return invalid(phoneInput, 'Please enter a valid 10-digit Indian mobile number.');
+      if ((trap && trap.value) || (secondaryTrap && secondaryTrap.value)) {
+        setStatus('Thank you! Your request has been received.', false);
+        return;
+      }
+      var fillMs = Date.now() - formLoadedAt;
+      if (fillMs < 1500) {
+        return invalid(nameInput, 'Please take a moment to review your details before submitting.');
+      }
+      try {
+        var lastTs = Number(localStorage.getItem('iwsm_last_lead_ts') || '0');
+        if (lastTs && Date.now() - lastTs < 20000) {
+          return setStatus('Your recent enquiry was already sent. Please wait 20 seconds before submitting another.', true);
+        }
+      } catch (e) {}
+
+      if (!name || name.length < 2 || name.length > 120 || !/[a-zA-Z\u0900-\u097F]/.test(name)) return invalid(nameInput, 'Please enter your full name (at least 2 letters).');
+      if (!/^[6-9]\d{9}$/.test(phone)) return invalid(phoneInput, 'Please enter a valid 10-digit Indian mobile number starting with 6–9.');
       if (email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return invalid(emailInput, 'Please enter a valid email address, or leave this optional field blank.');
       if (!course || course.length > 300) return invalid(courseSelect, 'Please select your course or interest.');
 
@@ -304,7 +349,7 @@
           retryFingerprint = fingerprint;
         }
         var controller = typeof window.AbortController === 'function' ? new window.AbortController() : null;
-        var payload = { full_name: name, phone: phone, email: email, course: course, submission_id: retryId, 'bot-field': trap ? trap.value : '' };
+        var payload = { full_name: name, phone: phone, email: email, course: course, submission_id: retryId, 'bot-field': trap ? trap.value : '', website_url: secondaryTrap ? secondaryTrap.value : '', fill_ms: fillMs };
         var timeout = new Promise(function (resolve, reject) {
           timeoutId = window.setTimeout(function () {
             reject(displayError(uncertainMessage));
@@ -349,6 +394,10 @@
         retryId = '';
         retryFingerprint = '';
 
+        try { localStorage.setItem('iwsm_last_lead_ts', String(Date.now())); } catch (e) {}
+        if (window.IWSMAnalytics && typeof window.IWSMAnalytics.track === 'function') {
+          window.IWSMAnalytics.track('enquiry_submit', { course: course });
+        }
         // Trigger Excel export & Gmail delivery asynchronously in the background (0ms UI wait!)
         if (!result.duplicate) {
           triggerBackgroundExcelDelivery();

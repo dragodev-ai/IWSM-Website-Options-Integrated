@@ -10,6 +10,7 @@
     'opstra-portfolio': 'Options Portfolio',
     'options-simulator': 'Options Simulator',
     'market-heatmap': 'Indian Stock Market Heatmap',
+    'market-charts': 'Live Multi-Market Charts',
     'iv-chart-view': 'Implied Volatility Charts',
   };
 
@@ -18,6 +19,7 @@
     ['opstra-portfolio', $('opstra-portfolio')],
     ['options-simulator', $('options-simulator')],
     ['market-heatmap', $('market-heatmap')],
+    ['market-charts', $('market-charts')],
     ['iv-chart-view', $('iv-chart-view')],
   ].filter(g => g[1]);
 
@@ -29,6 +31,7 @@
     'options-simulator': 'strategy-builder.html#options-simulator',
     'opstra-portfolio': 'market-analysis.html#opstra-portfolio',
     'market-heatmap': 'market-analysis.html#market-heatmap',
+    'market-charts': 'market-analysis.html#market-charts',
   };
 
   // Shared Light/Dark theme switcher so both Strategy Lab and Market Analysis stay synced
@@ -63,6 +66,7 @@
     if (id === 'portfolio') return 'opstra-portfolio';
     if (id === 'simulator') return 'options-simulator';
     if (id === 'heatmap') return 'market-heatmap';
+    if (id === 'charts' || id === 'chart' || id.startsWith('charts/')) return 'market-charts';
     return id;
   }
 
@@ -93,7 +97,7 @@
     const key = present.has(resolved) ? resolved : defaultView;
     for (const [name, node] of groups) node.hidden = name !== key;
     if (heading && HEADINGS[key]) heading.textContent = HEADINGS[key];
-    if (titleBar) titleBar.hidden = key === 'opstra-portfolio' || key === 'iv-chart-view';
+    if (titleBar) titleBar.hidden = key === 'opstra-portfolio' || key === 'iv-chart-view' || key === 'market-charts';
     if (nav) {
       for (const a of nav.querySelectorAll('a')) {
         if (a.hash === '#' + key) a.setAttribute('aria-current', 'page');
