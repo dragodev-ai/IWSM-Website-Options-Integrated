@@ -5303,6 +5303,17 @@ html{scroll-padding-top:148px}
   color: #8cc2ff;
   white-space: nowrap;
 }
+.hero-fund-aum {
+  display: block;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  color: rgba(186, 214, 248, 0.78);
+  margin-top: -2px;
+  margin-bottom: 4px;
+}
 .hero-fund-title {
   font-size: 0.8rem;
   font-weight: 700;
@@ -5331,6 +5342,9 @@ html{scroll-padding-top:148px}
 }
 [data-theme='light'] .hero-fund-val {
   color: #0e583a;
+}
+[data-theme='light'] .hero-fund-aum {
+  color: #2f6650;
 }
 [data-theme='light'] .hero-fund-title {
   color: #13261f;
@@ -5435,8 +5449,17 @@ html{scroll-padding-top:148px}
   background: var(--gold-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  margin-bottom: 10px;
+  margin-bottom: 4px;
   white-space: nowrap;
+}
+.funds-tier-aum {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(186, 214, 248, 0.78);
+  margin-bottom: 12px;
 }
 .funds-tier-title {
   font-size: 1.14rem;
@@ -5477,6 +5500,9 @@ html{scroll-padding-top:148px}
   background: none;
   -webkit-text-fill-color: #0e583a;
   color: #0e583a;
+}
+[data-theme='light'] .funds-tier-aum {
+  color: #2f6650;
 }
 [data-theme='light'] .funds-tier-title {
   color: #13261f;
@@ -5546,6 +5572,10 @@ html{scroll-padding-top:148px}
   }
   .hero-fund-val {
     font-size: 1.45rem;
+  }
+  .hero-fund-aum {
+    flex: 1 0 100%;
+    margin-top: 0;
   }
   .hero-fund-desc {
     flex: 1 0 100%;
