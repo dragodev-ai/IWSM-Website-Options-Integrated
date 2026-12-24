@@ -2449,7 +2449,7 @@
           const needsIntradayUpgrade = amount !== 1440 && !hasGenuineSubdayBars(d, s);
           const canExtend = n < 0 ? canExtendBack : canExtendFwd;
           const canDayUpgrade = amount === 1440 && uniqueDays.size < 2 && canExtend;
-          const atBoundary = !needsIntradayUpgrade && !canDayUpgrade && !canExtend && frames.length >= 2 && (n < 0 ? s.cursor === frames[0] : s.cursor === frames.at(-1));
+          const atBoundary = !needsIntradayUpgrade && !canDayUpgrade && !canExtend && frames.length >= 1 && (n < 0 ? s.cursor === frames[0] : s.cursor === frames.at(-1));
           const finerThanSource = !needsIntradayUpgrade && d.kind === 'intraday' && frames.length >= 2 && amount !== 1440 && amount < base;
           b.disabled = atBoundary || finerThanSource;
           b.setAttribute('aria-label', (n < 0 ? 'Back ' : 'Forward ') + (amount === 1440 ? '1 day' : amount + ' minutes'));
