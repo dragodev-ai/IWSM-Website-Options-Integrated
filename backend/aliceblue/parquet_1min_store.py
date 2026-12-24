@@ -108,6 +108,7 @@ class Parquet1MinStore:
         self.root = Path(root) if root else None
         self._manifest_cache: dict[str, Any] | None = None
         self._partitions_cache: dict[str, list[dict[str, Any]]] | None = None
+        self._partitions_count_sig: int = -1
         self._expiries_hist_cache: dict[str, list[dict[str, Any]]] = {}
         self._replay_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 
@@ -143,12 +144,16 @@ class Parquet1MinStore:
         return self._manifest_cache
 
     def _scan_partitions(self) -> dict[str, list[dict[str, Any]]]:
-        if self._partitions_cache is not None:
-            return self._partitions_cache
-        by_sym: dict[str, list[dict[str, Any]]] = {}
         if not self.available() or not self.root:
-            self._partitions_cache = by_sym
-            return by_sym
+            self._partitions_cache = {}
+            self._partitions_count_sig = 0
+            return self._partitions_cache
+        opt_root = self.root / "options"
+        cur_files = sorted(opt_root.glob("underlying=*/year=*/month=*/part.parquet"))
+        if self._partitions_cache is not None and len(cur_files) == self._partitions_count_sig:
+            return self._partitions_cache
+        self._expiries_hist_cache.clear()
+        by_sym: dict[str, list[dict[str, Any]]] = {}
 
         manifest = self._load_manifest()
         manifest_parts = {
@@ -204,6 +209,7 @@ class Parquet1MinStore:
             if entries:
                 by_sym[sym] = entries
         self._partitions_cache = by_sym
+        self._partitions_count_sig = len(cur_files)
         return by_sym
 
     def _partitions_for(self, symbol: str) -> list[dict[str, Any]]:
@@ -461,8 +467,14 @@ class Parquet1MinStore:
         spots_non_null = df.filter(pl.col("spot").is_not_null() & (pl.col("spot") > 0))["spot"]
         median_spot = float(spots_non_null.median()) if len(spots_non_null) > 0 else (all_strikes[len(all_strikes) // 2] if all_strikes else 0.0)
         eff_window = strike_window
-        if eff_window > 0 and len(avail_dates) >= 5:
-            eff_window = min(eff_window, 25)
+        if eff_window > 0:
+            n_days = len(avail_dates)
+            if n_days >= 5:
+                eff_window = min(eff_window, 15)
+            elif n_days == 4:
+                eff_window = min(eff_window, 18)
+            elif n_days == 3:
+                eff_window = min(eff_window, 22)
 
         if eff_window > 0 and len(all_strikes) > eff_window * 2 + 1 and median_spot > 0:
             atm_idx = min(range(len(all_strikes)), key=lambda idx: abs(all_st_v - median_spot) if (all_st_v := all_strikes[idx]) else 0)

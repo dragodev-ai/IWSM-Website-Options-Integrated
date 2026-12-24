@@ -3,7 +3,7 @@
   else root.IWSMSimulator = factory(root.IWSMStrategy, root.IWSMResearch, root.IWSMHistory);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (Strategy, Research, History) {
   'use strict';
-  const DAY=86400000, MINUTE=60000, IST=330*MINUTE, MAX_ROWS=200000;
+  const DAY=86400000, MINUTE=60000, IST=330*MINUTE, MAX_ROWS=450000;
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
   const number=n=>{if(n===null||n===undefined||n==='')return null;if(finite(n))return n;if(typeof n!=='string'||!/^[+-]?(?:\d+(?:\.\d*)?|\d{1,3}(?:,\d{2,3})+(?:\.\d*)?|\.\d+)$/.test(n.trim()))return NaN;return Number(n.trim().replace(/,/g,''));};
   const date=d=>typeof d==='string'&&History.parseDate(d)===d;

@@ -111,9 +111,7 @@ function applyLoopbackCors(req, res) {
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Admin-Secret');
-    if ((req.headers['access-control-request-private-network'] || '').toLowerCase() === 'true') {
-      res.setHeader('Access-Control-Allow-Private-Network', 'true');
-    }
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
     res.setHeader('Vary', 'Origin');
   }
 }

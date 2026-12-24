@@ -573,6 +573,7 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
         if req_origin in allowed_origins and req_origin != origin:
             r.headers['Access-Control-Allow-Origin'] = req_origin
             r.headers['Access-Control-Allow-Credentials'] = 'true'
+            r.headers['Access-Control-Allow-Private-Network'] = 'true'
             r.headers['Vary'] = 'Origin'
         return r
 
