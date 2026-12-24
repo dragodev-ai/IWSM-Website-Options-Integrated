@@ -1322,10 +1322,11 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
             except Exception:
                 pass
 
-        # 5. Local verified NSE derivatives archive daily underlying close (for all 218+ NSE F&O stocks on 1D)
-        if not by_ts and interval == 1440 and exch_norm == 'nse_fo' and nse_archive and nse_archive.available():
+        # 5. Local verified NSE derivatives archive daily underlying close (for all 218+ NSE F&O stocks on 1D or when intraday has no live bars)
+        if not by_ts and exch_norm == 'nse_fo' and nse_archive and nse_archive.available():
             try:
-                arch_rows = await asyncio.to_thread(nse_archive.underlying_series, sym, s_iso, e_iso)
+                arch_start = s_iso if interval == 1440 else (datetime.strptime(e_iso, '%Y-%m-%d').date() - timedelta(days=365)).isoformat()
+                arch_rows = await asyncio.to_thread(nse_archive.underlying_series, sym, arch_start, e_iso)
                 for r in arch_rows:
                     ts_d = r['timestamp']
                     by_ts[ts_d] = {
@@ -1337,7 +1338,34 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                         'volume': None,
                     }
                 if arch_rows:
+                    if interval < 1440:
+                        interval = 1440
                     sources_used.append(f'Local Verified NSE Archive Daily ({sym})')
+            except Exception:
+                pass
+
+        # 5b. NIFTY daily OHLC fallback when intraday has no live bars yet (e.g., pre-market / holiday / static probe)
+        if not by_ts and sym == 'NIFTY' and exch_norm == 'nse_fo':
+            try:
+                arch_start = (datetime.strptime(e_iso, '%Y-%m-%d').date() - timedelta(days=365)).isoformat()
+                with backup.connect() as nconn:
+                    drows = nconn.execute(
+                        'SELECT date, open, high, low, close FROM underlying_ohlc WHERE date>=? AND date<=? ORDER BY date ASC',
+                        (arch_start, e_iso),
+                    ).fetchall()
+                    for r in drows:
+                        ts_d = f"{r['date']}T15:30"
+                        by_ts[ts_d] = {
+                            'timestamp': ts_d,
+                            'open': float(r['open']),
+                            'high': float(r['high']),
+                            'low': float(r['low']),
+                            'close': float(r['close']),
+                            'volume': None,
+                        }
+                    if drows:
+                        interval = 1440
+                        sources_used.append('NIFTY 5-Year Daily OHLC')
             except Exception:
                 pass
 
@@ -1394,6 +1422,39 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                 raise HTTPException(404, str(exc)) from None
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None
+
+        # Fast-path expired contracts or historical windows (>6 days old) straight to local 5-year archives
+        # (Parquet 1-min -> NIFTY 5-year SQLite -> NSE derivatives bhavcopy archive) without stalling on live broker APIs.
+        today_ist_d = datetime.now(IST).date()
+        today_ist_s = today_ist_d.isoformat()
+        is_past_expiry = bool(exp_iso_chk and exp_iso_chk < today_ist_s)
+        is_older_window = False
+        try:
+            if eff_end and (today_ist_d - datetime.strptime(eff_end, '%Y-%m-%d').date()).days > 6:
+                is_older_window = True
+        except ValueError:
+            pass
+        def _maybe_gzip_replay(res_obj):
+            if getattr(broker, '_has_mock_transport', False) or not isinstance(res_obj, dict):
+                return res_obj
+            accept_enc = req.headers.get('accept-encoding', '')
+            if 'gzip' not in accept_enc:
+                return res_obj
+            raw_b = json.dumps(res_obj, separators=(',', ':')).encode('utf-8')
+            if len(raw_b) < 32768:
+                return res_obj
+            return Response(content=gzip.compress(raw_b, compresslevel=1), media_type='application/json', headers={'Content-Encoding': 'gzip'})
+
+        if (is_past_expiry or is_older_window) and not getattr(broker, '_has_mock_transport', False):
+            return _maybe_gzip_replay(await fallback(
+                HTTPException(404, 'Historical contract routed to verified local 5-year archive'),
+                underlying,
+                exch,
+                expiry,
+                start,
+                eff_end,
+            ))
+
         try:
             res = remember(await live_replay(req, underlying, expiry, start, eff_end, exch, interval=interval), 'minute')
             accept_enc = req.headers.get('accept-encoding', '')
@@ -1414,7 +1475,7 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                 return Response(content=raw_fresh, media_type='application/json')
             return res
         except HTTPException as e:
-            return await fallback(e, underlying, exch, expiry, start, eff_end)
+            return _maybe_gzip_replay(await fallback(e, underlying, exch, expiry, start, eff_end))
 
     @app.get(prefix + '/snapshots/coverage')
     async def snapshots_coverage(underlying: str = '', exch: str = '', expiry: str = ''):

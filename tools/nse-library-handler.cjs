@@ -19,7 +19,8 @@ let catalog = null, activeLoads = 0;
 const windows = new Map(), reads = new Map(), MAX_CACHE_BYTES = 64 * 1024 * 1024, MAX_WINDOWS = 8, TTL = 10 * 60 * 1000, MAX_CONCURRENT_LOADS = 4;
 let cacheBytes = 0;
 
-const marketDir = process.env.IWSM_MARKET_DATA_DIR || path.join(root, 'market-data');
+const { resolveMarketDataDir } = require('./market-data-dir.cjs');
+const marketDir = resolveMarketDataDir(root);
 
 function archiveVersion() {
   try { return fs.statSync(path.join(marketDir, 'nse-derivatives/archive.sqlite3')).mtimeMs; }

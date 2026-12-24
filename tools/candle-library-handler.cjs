@@ -16,7 +16,8 @@ function resolvePython() {
 }
 const python = resolvePython();
 const script = path.join(__dirname, 'candle-library.py');
-const marketDir = process.env.IWSM_MARKET_DATA_DIR || path.join(root, 'market-data');
+const { resolveMarketDataDir } = require('./market-data-dir.cjs');
+const marketDir = resolveMarketDataDir(root);
 const db = process.env.IWSM_CANDLE_DB_PATH || path.join(marketDir, 'candle-library.sqlite3');
 const MAX_BODY = 10 * 1024 * 1024, MAX_CACHE = 16 * 1024 * 1024;
 const windows = new Map();

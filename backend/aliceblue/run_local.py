@@ -21,10 +21,12 @@ if str(HERE) not in sys.path:
 import uvicorn
 
 from alice_service import PREFIX, create_app, ensure_session_key, settings
+from market_data_paths import resolve_extra_env_files
 folder = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "IWSM"
 folder.mkdir(parents=True, exist_ok=True)
 safe_env = folder / "aliceblue.env"
 config = settings([
+    *resolve_extra_env_files(ROOT),
     HERE / ".env",
     ROOT / ".env",
     safe_env,

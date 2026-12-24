@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
 
-  const CACHE_VER = '20261219-live4';
+  const CACHE_VER = '20261224-5y';
   const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -585,7 +585,8 @@
       if (cCached && nowMs - cCached.at < 120000) {
         liveCandles = cCached.data;
       } else {
-        const cRes = await tryBackendJson('/api/aliceblue/underlying-candles?' + new URLSearchParams({ underlying: sym, exch }));
+        const cStart = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
+        const cRes = await tryBackendJson('/api/aliceblue/underlying-candles?' + new URLSearchParams({ underlying: sym, exch, start: cStart, end: todayIST(), interval: '1440' }));
         if (Array.isArray(cRes?.candles) && cRes.candles.length) {
           liveCandles = cRes.candles;
           candlesLiveCache.set(key, { at: nowMs, data: liveCandles });
@@ -610,12 +611,12 @@
       }
     }
 
-    // Merge chains: prefer fresher liveFrame / staticFrame for its expiry, keep all other expiries from histInfo!
-    const chainsByExpiry = { ...(histInfo?.chainsByExpiry || {}) };
+    // Merge chains: preserve previously loaded future-expiry chains across 1s ticks, then layer fresher live/static frames on top!
+    const chainsByExpiry = { ...(cached?.chainsByExpiry || {}), ...(histInfo?.chainsByExpiry || {}) };
     const primaryFrame = liveFrame || staticFrame;
     const isFreshLive = Boolean(liveFrame?.asOfDay && (!histInfo?.latestDay || liveFrame.asOfDay > histInfo.latestDay));
     // Never let an older archive futures close override a live trading day's futures price!
-    const futuresByExpiry = isFreshLive ? {} : { ...(histInfo?.futuresByExpiry || {}) };
+    const futuresByExpiry = isFreshLive ? { ...(cached?.futuresByExpiry || {}) } : { ...(cached?.futuresByExpiry || {}), ...(histInfo?.futuresByExpiry || {}) };
     if (primaryFrame) {
       for (const [expIso, rows] of Object.entries(primaryFrame.chainsByExpiry || {})) {
         if (rows?.length) chainsByExpiry[expIso] = rows;

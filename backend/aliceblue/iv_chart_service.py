@@ -278,7 +278,7 @@ def install_iv_chart(app, prefix: str = '/api/aliceblue', nse_archive=None, parq
         exch = 'bse_fo' if sym == 'SENSEX' else 'nse_fo'
         if parquet_store and parquet_store.supports(sym, exch):
             try:
-                cov = parquet_store.coverage(underlying=sym, exch=exch)
+                cov = parquet_store.coverage(symbol=sym, exchange=exch)
                 sym_cov = (cov.get('symbols') or [None])[0]
                 latest = sym_cov.get('latestDate') if isinstance(sym_cov, dict) else None
                 if latest:
@@ -286,7 +286,8 @@ def install_iv_chart(app, prefix: str = '/api/aliceblue', nse_archive=None, parq
                     start_s = (end_d - timedelta(days=9)).isoformat()
                     exp_list = parquet_store.expiries(sym, exch, start_s, latest)
                     if exp_list:
-                        ds = parquet_store.replay(sym, exch, exp_list[0], start_s, latest)
+                        rep = parquet_store.load_replay(sym, exch, exp_list[0], start_s, latest)
+                        ds = rep.get('dataset') if isinstance(rep, dict) else rep
                         rows_5m = _aggregate_dataset_to_5m(ds, sym)
                         if len(rows_5m) >= 2:
                             res = {

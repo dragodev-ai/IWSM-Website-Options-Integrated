@@ -32,16 +32,18 @@ ROOT = Path(__file__).resolve().parent.parent
 BACKEND_ALICE = ROOT / "backend" / "aliceblue"
 TOOLS_DIR = ROOT / "tools"
 MARKET_CACHE = ROOT / "assets" / "market-cache"
-DEFAULT_ARCHIVE_ROOT = ROOT / "market-data" / "nse-derivatives"
 
 for p in (str(BACKEND_ALICE), str(TOOLS_DIR), str(ROOT)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from market_data_paths import resolve_market_data_dir  # noqa: E402
 from alice_service import settings as load_env_settings  # noqa: E402
 from nse_archive_fallback import LocalNseArchive, _iso_to_code  # noqa: E402
 from nse_live_chain import DEFAULT_LOT_SIZES, NseLiveOptionChain  # noqa: E402
 from nse_window_sync import sync_window  # noqa: E402
+
+DEFAULT_ARCHIVE_ROOT = resolve_market_data_dir(ROOT) / "nse-derivatives"
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -199,7 +201,9 @@ def rebuild_fno_all_archive(archive_root: Path, log_file: Path | None = None) ->
                 if sym not in front_fut_exp or fut_exps[0] < front_fut_exp[sym]:
                     front_fut_exp[sym] = fut_exps[0]
 
-            keep_exps = set(exps_avail[:2])
+            is_latest_day = d_idx == len(dates) - 1
+            is_index_sym = sym in ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50")
+            keep_exps = set(exps_avail[: (4 if (is_latest_day and is_index_sym) else (3 if is_latest_day else 2))])
             ref_spot = info["spot"]
             if not ref_spot:
                 futs = [r[3] for r in rows if r[1] == "FUT" and r[3] > 0]
@@ -215,8 +219,9 @@ def rebuild_fno_all_archive(archive_root: Path, log_file: Path | None = None) ->
 
             sd = sym_data.setdefault(
                 sym,
-                {"l": info["lot"] or DEFAULT_LOT_SIZES.get(sym, 1), "e": set(), "u": {}, "c": []},
+                {"l": info["lot"] or DEFAULT_LOT_SIZES.get(sym, 1), "e": set(), "all_e": set(), "u": {}, "c": []},
             )
+            sd["all_e"].update(exps_avail)
             if info["lot"] > 0:
                 sd["l"] = info["lot"]
             if ref_spot > 0:
@@ -245,7 +250,7 @@ def rebuild_fno_all_archive(archive_root: Path, log_file: Path | None = None) ->
         u_compact = [[di, sp] for di, sp in sorted(sd["u"].items())]
         out_symbols[sym] = {"l": sd["l"], "e": exps_sorted, "u": u_compact, "c": c_compact}
 
-        active_exps = [e for e in exps_sorted if e >= dates[-1]]
+        active_exps = sorted(e for e in (sd.get("all_e") or sd["e"]) if e >= dates[-1])
         if active_exps:
             codes = [_iso_to_code(e) for e in active_exps]
             details = []

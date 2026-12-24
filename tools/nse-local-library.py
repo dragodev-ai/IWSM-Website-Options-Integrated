@@ -2,7 +2,11 @@ import csv, io, json, math, os, re, sqlite3, sys, zipfile
 from datetime import date, datetime
 from pathlib import Path
 
-_MARKET_DIR = Path(os.environ['IWSM_MARKET_DATA_DIR']) if os.environ.get('IWSM_MARKET_DATA_DIR') else (Path(__file__).resolve().parent.parent / 'market-data')
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_REPO_ROOT / 'backend' / 'aliceblue'))
+from market_data_paths import resolve_market_data_dir
+
+_MARKET_DIR = resolve_market_data_dir(_REPO_ROOT)
 ROOT = _MARKET_DIR / 'nse-derivatives'
 
 

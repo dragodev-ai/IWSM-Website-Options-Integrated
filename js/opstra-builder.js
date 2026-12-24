@@ -421,6 +421,8 @@
     let outlook = 'Bullish';
     let chainOpen = false;
     let chainExpiry = '';
+    let selectedManualExpiry = '';
+    let expiryLoadSeq = 0;
     let chainRange = 'near'; // 'near' | 'all'
     let activeTab = 'payoff'; // 'payoff' | 'futures' | 'greeks' | 'pnl'
     let basis = 'spot'; // 'spot' | 'future'
@@ -509,16 +511,46 @@
       return active.map(l => l.expiry).sort()[0];
     }
 
+    function getFurthestActiveExpiry() {
+      const active = legs.filter(l => l.enabled && !l.closed && l.expiry);
+      if (!active.length) return snap?.expiries?.at(-1) || chainExpiry || snap?.defaultExpiry || '';
+      return active.map(l => l.expiry).sort().at(-1);
+    }
+
+    function getMaxCalendarDate() {
+      const asOf = snap?.asOfDay || F.todayIST();
+      const candidates = [addDaysIso(asOf, 365)];
+      if (snap?.expiries?.length) candidates.push(snap.expiries.at(-1));
+      const activeExps = legs.filter(l => l.enabled && !l.closed && l.expiry).map(l => l.expiry);
+      if (activeExps.length) candidates.push(...activeExps);
+      return candidates.filter(Boolean).sort().at(-1) || addDaysIso(asOf, 365);
+    }
+
     function getHorizonDte() {
       const asOf = snap?.asOfDay || F.todayIST();
-      const exp = getEarliestActiveExpiry();
+      const exp = getFurthestActiveExpiry();
       return exp ? Math.max(0, F.dteBetween(asOf, exp)) : 0;
+    }
+
+    function isScenarioActive() {
+      return nextNDays > 0 || spotShiftPct !== 0 || ivShiftPp !== 0;
     }
 
     // === Analytical Calculation Engine (Exact Opstra Math) ===
     function legCurrentPnl(leg) {
       const mark = leg.closed ? leg.exit : leg.current;
       return (mark - leg.entry) * leg.side * leg.lots * leg.lotSize;
+    }
+
+    function legScenarioPrice(leg, spotPx = getRefPrice(), daysElapsed = nextNDays, ivShift = ivShiftPp) {
+      if (leg.closed) return leg.exit;
+      if (!(daysElapsed > 0) && spotShiftPct === 0 && ivShift === 0) return leg.current;
+      return legTheoValueAt(leg, spotPx, daysElapsed, ivShift);
+    }
+
+    function legScenarioPnl(leg, spotPx = getRefPrice(), daysElapsed = nextNDays, ivShift = ivShiftPp) {
+      const px = legScenarioPrice(leg, spotPx, daysElapsed, ivShift);
+      return (px - leg.entry) * leg.side * leg.lots * leg.lotSize;
     }
 
     function legTheoValueAt(leg, spotPx, daysElapsed = 0, ivShift = 0) {
@@ -595,10 +627,14 @@
 
       const asOf = snap?.asOfDay || F.todayIST();
       const firstExp = getEarliestActiveExpiry();
+      const furthestExp = getFurthestActiveExpiry() || firstExp;
       const horizonDte = firstExp ? Math.max(0, F.dteBetween(asOf, firstExp)) : 0;
-      const elapsed = Math.min(horizonDte, Math.max(0, nextNDays));
+      const maxHorizonDte = furthestExp ? Math.max(horizonDte, F.dteBetween(asOf, furthestExp)) : horizonDte;
+      const elapsed = Math.max(0, nextNDays);
+      const targetDateIso = addDaysIso(asOf, elapsed);
       const atmIvDec = Math.max(0.05, ((snap?.atmIv || 15) + ivShiftPp) / 100);
-      const sigmaMove = refShifted * atmIvDec * Math.sqrt(Math.max(1, horizonDte) / 365);
+      const remHorizonDays = Math.max(1, maxHorizonDte - Math.min(maxHorizonDte, elapsed));
+      const sigmaMove = refShifted * atmIvDec * Math.sqrt(remHorizonDays / 365);
 
       const strikes = enabledLegs.filter(l => l.type !== 'FUT' && l.strike > 0).map(l => l.strike);
       const maxDist = Math.max(sigmaMove * 2.5, refBase * 0.11, ...strikes.map(k => Math.abs(k - refBase) + refBase * 0.04));
@@ -722,6 +758,10 @@
         vega: acc.vega + r.disp.vega,
       }), { delta: 0, theta: 0, gamma: 0, vega: 0 });
 
+      const targetCurveLabel = elapsed > 0
+        ? `On Target (${F.formatStampDDMMMYYYY(targetDateIso)}, T+${elapsed})`
+        : (spotShiftPct !== 0 || ivShiftPp !== 0 ? `On Target (${F.formatStampDDMMMYYYY(asOf)}, Scenario)` : `On Target (${F.formatStampDDMMMYYYY(asOf)}, T+0)`);
+
       return {
         empty: false,
         curve,
@@ -729,10 +769,15 @@
         baseSpot: refBase,
         basis,
         expiry: firstExp,
-        payoffDate: payoffDate || firstExp,
-        isExpiryPayoff: elapsed >= horizonDte && ivShiftPp === 0,
+        furthestExpiry: furthestExp,
+        payoffDate: firstExp,
+        targetDate: targetDateIso,
+        targetCurveLabel,
+        isExpiryPayoff: elapsed >= maxHorizonDte && ivShiftPp === 0,
         horizonDte,
+        maxHorizonDte,
         elapsed,
+        hasScenario: hasWhatIf,
         pop,
         maxProfit,
         maxLoss,
@@ -764,8 +809,11 @@
       const pop = el('payoff-cal');
       const { year, month, mode } = activeCal;
       const asOf = snap?.asOfDay || F.todayIST();
-      const maxExp = getEarliestActiveExpiry() || '';
+      const maxCalDate = getMaxCalendarDate();
+      const activeExp = legs.length ? getEarliestActiveExpiry() : (el('expiry')?.value || chainExpiry || snap?.defaultExpiry || '');
       const selIso = payoffDate || asOf;
+      const baseYr = Number(asOf.slice(0, 4)) || 2026;
+      const maxYr = Number(maxCalDate.slice(0, 4)) || (baseYr + 5);
 
       let title = MONTH_NAMES_FULL[month] + ' ' + year;
       let body = '';
@@ -778,16 +826,47 @@
           const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
           const isSel = iso === selIso;
           const isTod = iso === asOf;
-          const out = iso < asOf || (maxExp && iso > maxExp);
-          const cls = ['ob-cal-day', isSel ? 'is-selected' : '', isTod ? 'is-today' : '', out && !isSel ? 'is-muted' : ''].filter(Boolean).join(' ');
-          cells += `<button type="button" class="${cls}" data-cal-iso="${iso}">${d}</button>`;
+          const isPast = iso < asOf;
+          const isExpiryDay = Boolean(snap?.expiries?.includes(iso));
+          const isBeyondMax = iso > maxCalDate;
+          const cls = [
+            'ob-cal-day',
+            isSel ? 'is-selected' : '',
+            isTod ? 'is-today' : '',
+            isExpiryDay ? 'is-expiry' : '',
+            (isPast || isBeyondMax) && !isSel ? 'is-muted' : '',
+          ].filter(Boolean).join(' ');
+          cells += `<button type="button" class="${cls}" data-cal-iso="${iso}"${isPast ? ' disabled' : ''}${isExpiryDay ? ' title="Listed Expiry Date"' : ''}>${d}</button>`;
         }
         body = '<div class="ob-cal-dows">' + ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => `<span>${x}</span>`).join('') + '</div><div class="ob-cal-days">' + cells + '</div>';
-      } else {
+      } else if (mode === 'months') {
         title = String(year);
         body = '<div class="ob-cal-months">' + MONTH_NAMES_SHORT.map((m, i) => `<button type="button" class="ob-cal-month${i === month ? ' is-selected' : ''}" data-cal-month="${i}">${m}</button>`).join('') + '</div>';
+      } else {
+        const yrs = [];
+        for (let y = baseYr; y <= Math.max(maxYr, baseYr + 5); y++) yrs.push(y);
+        title = 'Select Year';
+        body = '<div class="ob-cal-years">' + yrs.map(y => `<button type="button" class="ob-cal-year${y === year ? ' is-selected' : ''}" data-cal-year="${y}">${y}</button>`).join('') + '</div>';
       }
-      pop.innerHTML = `<div class="ob-cal-head"><button type="button" class="ob-cal-nav" data-cal-nav="-1">‹</button><button type="button" class="ob-cal-title" data-cal-toggle="1">${esc(title)}</button><button type="button" class="ob-cal-nav" data-cal-nav="1">›</button></div>${body}`;
+
+      const presets = [
+        { label: 'Today', iso: asOf },
+        { label: '+7D', iso: addDaysIso(asOf, 7) },
+        { label: '+15D', iso: addDaysIso(asOf, 15) },
+        { label: '+30D', iso: addDaysIso(asOf, 30) },
+        ...(activeExp && activeExp > asOf ? [{ label: 'Expiry', iso: activeExp }] : []),
+      ];
+      const presetsHtml = '<div class="ob-cal-presets" aria-label="Future date shortcuts">' +
+        presets.map(p => `<button type="button" class="ob-cal-preset${p.iso === selIso ? ' is-active' : ''}" data-cal-iso="${p.iso}">${p.label}</button>`).join('') +
+        '</div>';
+
+      pop.innerHTML = `<div class="ob-cal-head">` +
+        `<button type="button" class="ob-cal-nav" data-cal-nav-year="-1" title="Previous Year" aria-label="Previous Year">«</button>` +
+        `<button type="button" class="ob-cal-nav" data-cal-nav="-1" title="Previous Month" aria-label="Previous Month">‹</button>` +
+        `<button type="button" class="ob-cal-title" data-cal-toggle="1" title="Switch Month/Year view">${esc(title)}</button>` +
+        `<button type="button" class="ob-cal-nav" data-cal-nav="1" title="Next Month" aria-label="Next Month">›</button>` +
+        `<button type="button" class="ob-cal-nav" data-cal-nav-year="1" title="Next Year" aria-label="Next Year">»</button>` +
+        `</div>${body}${presetsHtml}`;
       pop.hidden = false;
     }
 
@@ -803,17 +882,39 @@
     function applyPayoffDate(nextIso) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(nextIso)) return;
       const asOf = snap?.asOfDay || F.todayIST();
-      const maxExp = getEarliestActiveExpiry();
       if (nextIso < asOf) {
-        showToast('Pay-off Date cannot be earlier than ' + F.isoToDDMMYYYY(asOf) + '.', true);
-        return;
-      }
-      if (maxExp && nextIso > maxExp) {
-        showToast('Pay-off Date cannot exceed earliest Expiry (' + F.isoToDDMMYYYY(maxExp) + ').', true);
+        showToast('Past dates belong in Options Simulator — Builder evaluates Today and future dates (' + F.isoToDDMMYYYY(asOf) + ' onward).', true);
         return;
       }
       payoffDate = nextIso;
       nextNDays = Math.max(0, F.dteBetween(asOf, nextIso));
+
+      // If no legs exist yet and selected expiry is earlier than the chosen future date, align manual expiry & chain to nearest expiry >= nextIso
+      if (!legs.length && snap?.expiries?.length) {
+        const curSelExp = el('expiry')?.value || chainExpiry || '';
+        if (!curSelExp || curSelExp < nextIso) {
+          const matchedExp = snap.expiries.find(e => e >= nextIso) || snap.expiries.at(-1);
+          if (matchedExp) {
+            selectedManualExpiry = matchedExp;
+            if (el('expiry')) el('expiry').value = matchedExp;
+            chainExpiry = matchedExp;
+            const mySeq = ++expiryLoadSeq;
+            F.loadExpiryChain(snap, matchedExp).then(() => {
+              if (mySeq !== expiryLoadSeq) return;
+              syncManualForm(true);
+              renderAll();
+            }).catch(() => {});
+          }
+        }
+        showToast(`Future Target Date set to ${F.isoToDDMMYYYY(nextIso)} (T+${nextNDays}d). Add any position to inspect projected P&L & Greeks.`);
+      } else if (legs.length) {
+        const furthestExp = getFurthestActiveExpiry();
+        if (furthestExp && nextIso > furthestExp) {
+          showToast(`Target Date ${F.isoToDDMMYYYY(nextIso)} is past final expiry (${F.isoToDDMMYYYY(furthestExp)}) — showing settled expiry payoff.`);
+        } else if (nextNDays > 0) {
+          showToast(`Projecting positions on ${F.isoToDDMMYYYY(nextIso)} (T+${nextNDays} days ahead).`);
+        }
+      }
       renderAll();
     }
 
@@ -1036,12 +1137,15 @@
       el('chip-price-lbl').textContent = isOpt ? 'Option Price:' : 'Futures Price:';
 
       const expSel = el('expiry');
-      const prevExp = expSel.value;
+      const prevExp = selectedManualExpiry || expSel.value;
       const list = snap.expiries || [];
       expSel.innerHTML = list.map(e => `<option value="${esc(e)}">${esc(F.isoToOpstraExpiry(e))}</option>`).join('');
-      const canKeepPrev = preserveStrike && list.includes(prevExp) && (snap.chainsByExpiry[prevExp]?.length > 0 || !isOpt);
+      const canKeepPrev = preserveStrike && list.includes(prevExp) && (snap.chainsByExpiry[prevExp]?.length > 0 || !isOpt || prevExp === selectedManualExpiry);
       const chosenExp = canKeepPrev ? prevExp : (snap.defaultExpiry || list[0] || '');
-      if (chosenExp) expSel.value = chosenExp;
+      if (chosenExp) {
+        expSel.value = chosenExp;
+        selectedManualExpiry = chosenExp;
+      }
 
       if (isOpt) {
         const rows = snap.chainsByExpiry[chosenExp] || [];
@@ -1501,16 +1605,17 @@
         el('g-pnl').textContent = moneySigned(ana.totalPnl, 2);
         el('g-pnl').className = ana.totalPnl > 0.01 ? 'ob-val-gain' : ana.totalPnl < -0.01 ? 'ob-val-loss' : '';
 
-        // Sync What-If Sliders (Next n Days disabled when DTE === 0, exact Opstra parity!)
+        // Sync What-If Sliders (synced 1:1 with future Pay-off Date across full expiry horizon)
         const dSl = el('sl-days');
-        dSl.max = String(Math.max(1, ana.horizonDte));
-        dSl.value = String(Math.min(ana.horizonDte, nextNDays));
-        dSl.disabled = ana.horizonDte <= 0;
+        const maxDaysSlider = Math.max(1, ana.maxHorizonDte || ana.horizonDte || 0, nextNDays);
+        dSl.max = String(maxDaysSlider);
+        dSl.value = String(Math.min(maxDaysSlider, nextNDays));
+        dSl.disabled = (ana.maxHorizonDte || ana.horizonDte || 0) <= 0 && nextNDays <= 0;
         el('sl-spot').value = String(spotShiftPct);
         el('sl-iv').value = String(ivShiftPp);
         el('sl-spot-val').textContent = (spotShiftPct > 0 ? '+' : '') + spotShiftPct + '%';
         el('sl-iv-val').textContent = (ivShiftPp > 0 ? '+' : '') + ivShiftPp;
-        el('sl-days-val').textContent = String(nextNDays);
+        el('sl-days-val').textContent = nextNDays > 0 ? `+${nextNDays}d (${F.isoToDDMMYYYY(ana.targetDate)})` : '0';
         el('sliders-reset-row').hidden = spotShiftPct === 0 && ivShiftPp === 0 && nextNDays === 0;
         return;
       }
@@ -1526,11 +1631,16 @@
           return;
         }
         const decD = greeksInDecimals ? 4 : 2;
+        const asOfG = snap?.asOfDay || F.todayIST();
+        const scenNote = ana.hasScenario
+          ? `<div class="ob-scenario-banner"><span>Projected Greeks on <strong>${esc(F.isoToDDMMYYYY(ana.targetDate))}</strong> (T+${ana.elapsed}d · Spot ₹${trimZero(ana.spot, 2)}${ivShiftPp ? ` · IV ${ivShiftPp > 0 ? '+' : ''}${ivShiftPp}pp` : ''})</span></div>`
+          : '';
         const rowsHtml = ana.greekRows.map(r => {
           const l = r.leg;
           const lbl = `${l.side === 1 ? '+' : '-'}${l.lots}x ${F.isoToOpstraExpiry(l.expiry)} ${l.type === 'FUT' ? 'FUTURES' : l.strike + l.type}`;
+          const remD = Math.max(0, F.dteBetween(ana.targetDate || asOfG, l.expiry));
           return `<tr>
-            <td>${esc(lbl)}</td>
+            <td>${esc(lbl)}${ana.hasScenario ? ` <small style="opacity:.7">(${remD}d left)</small>` : ''}</td>
             <td>${l.type === 'FUT' ? '0' : trimZero(r.iv, 2)}</td>
             <td>${numFixed(r.disp.delta, decD)}</td>
             <td>${numFixed(r.disp.theta, 2)}</td>
@@ -1538,7 +1648,7 @@
             <td>${numFixed(r.disp.vega, 2)}</td>
           </tr>`;
         }).join('');
-        stage.innerHTML = `
+        stage.innerHTML = `${scenNote}
           <div class="ob-table-scroll">
             <table class="ob-analysis-table">
               <thead><tr><th>Position</th><th>IV</th><th>Delta</th><th>Theta</th><th>Gamma</th><th>Vega</th></tr></thead>
@@ -1571,26 +1681,34 @@
         return;
       }
 
-      // P&L Tab
+      // P&L Tab (shows Live LTP + Projected Future Target Date Price & P&L when Target Date / What-If active)
+      const scenOn = isScenarioActive();
+      const targetIsoPnl = addDaysIso(snap?.asOfDay || F.todayIST(), Math.max(0, nextNDays));
+      const refShiftedPnl = getRefPrice();
       const rowsHtml = legs.map(l => {
         const lbl = `${l.side === 1 ? '+' : '-'}${l.lots}x ${F.isoToOpstraExpiry(l.expiry)} ${l.type === 'FUT' ? 'FUTURES' : l.strike + l.type}`;
-        const lp = legCurrentPnl(l);
+        const projPx = scenOn ? legScenarioPrice(l, refShiftedPnl, nextNDays, ivShiftPp) : l.current;
+        const lp = scenOn ? legScenarioPnl(l, refShiftedPnl, nextNDays, ivShiftPp) : legCurrentPnl(l);
         const cls = lp > 0.01 ? 'ob-val-gain' : lp < -0.01 ? 'ob-val-loss' : '';
         return `<tr>
           <td>${esc(lbl)}</td>
           <td>${trimZero(l.entry, 2)}</td>
           <td>${l.closed ? '-' : trimZero(l.current, 2)}</td>
+          ${scenOn ? `<td>${l.closed ? '-' : trimZero(projPx, 2)}</td>` : ''}
           <td>${l.closed ? trimZero(l.exit, 2) : '0'}</td>
           <td class="${cls}">${trimZero(lp, 2)}</td>
         </tr>`;
       }).join('');
-      const totPnl = legs.reduce((s, l) => s + legCurrentPnl(l), 0);
-      stage.innerHTML = `<div class="ob-table-scroll">
+      const totPnl = legs.reduce((s, l) => s + (scenOn ? legScenarioPnl(l, refShiftedPnl, nextNDays, ivShiftPp) : legCurrentPnl(l)), 0);
+      const scenBannerPnl = scenOn
+        ? `<div class="ob-scenario-banner"><span>Projected P&amp;L on <strong>${esc(F.isoToDDMMYYYY(targetIsoPnl))}</strong> (T+${nextNDays}d · Spot ₹${trimZero(refShiftedPnl, 2)}${ivShiftPp ? ` · IV ${ivShiftPp > 0 ? '+' : ''}${ivShiftPp}pp` : ''})</span></div>`
+        : '';
+      stage.innerHTML = `${scenBannerPnl}<div class="ob-table-scroll">
         <table class="ob-analysis-table">
-          <thead><tr><th>Position</th><th>Entry Price</th><th>Current Price</th><th>Exit Price</th><th>P&amp;L</th></tr></thead>
+          <thead><tr><th>Position</th><th>Entry Price</th><th>Current Price</th>${scenOn ? `<th>Projected (${esc(F.isoToDDMMYYYY(targetIsoPnl))})</th>` : ''}<th>Exit Price</th><th>${scenOn ? 'Projected P&amp;L' : 'P&amp;L'}</th></tr></thead>
           <tbody>
             ${rowsHtml}
-            <tr class="ob-total-row"><td></td><td></td><td></td><td><strong>Total P&amp;L</strong></td><td class="${totPnl > 0.01 ? 'ob-val-gain' : totPnl < -0.01 ? 'ob-val-loss' : ''}"><strong>${trimZero(totPnl, 2)}</strong></td></tr>
+            <tr class="ob-total-row"><td></td><td></td>${scenOn ? '<td></td>' : ''}<td></td><td><strong>${scenOn ? 'Total Projected P&amp;L' : 'Total P&amp;L'}</strong></td><td class="${totPnl > 0.01 ? 'ob-val-gain' : totPnl < -0.01 ? 'ob-val-loss' : ''}"><strong>${trimZero(totPnl, 2)}</strong></td></tr>
           </tbody>
         </table>
       </div>`;
@@ -1608,8 +1726,11 @@
       el('btn-iv-chart').textContent = snap.symbol + ' IV Chart';
 
       const asOf = snap.asOfDay || F.todayIST();
-      const dispPayoff = payoffDate || (legs.length ? getEarliestActiveExpiry() : asOf) || asOf;
-      const dteVal = Math.max(0, F.dteBetween(asOf, dispPayoff));
+      const dispPayoff = payoffDate || asOf;
+      const activeRefExpiry = legs.length
+        ? getEarliestActiveExpiry()
+        : (el('expiry')?.value || chainExpiry || snap.defaultExpiry || asOf);
+      const dteVal = Math.max(0, F.dteBetween(dispPayoff, activeRefExpiry));
       el('val-dte').textContent = String(dteVal);
       el('payoff-date').value = F.isoToDDMMYYYY(dispPayoff);
       if (activeCal) renderCal();
@@ -1632,12 +1753,19 @@
       el('save-name').value = activeTradeName || (snap.symbol + ' Strategy');
       el('select-all').checked = legs.length > 0 && legs.every(l => l.enabled);
 
-      // Render Left Strategy Positions List
-      el('pos-list').innerHTML = legs.map((l, i) => {
-        const pnl = legCurrentPnl(l);
+      // Render Left Strategy Positions List (reflects future Target Date projection when Pay-off Date / What-If active)
+      const scenOnList = isScenarioActive();
+      const refShiftedList = getRefPrice();
+      const scenHeadHtml = scenOnList
+        ? `<div class="ob-pos-scenario-pill"><span>Projected: <strong>${esc(F.isoToDDMMYYYY(dispPayoff))}</strong> (T+${nextNDays}d)</span><button type="button" class="ob-pos-reset-date" data-reset-scenario="1">Today</button></div>`
+        : '';
+      el('pos-list').innerHTML = scenHeadHtml + legs.map((l, i) => {
+        const pnl = scenOnList ? legScenarioPnl(l, refShiftedList, nextNDays, ivShiftPp) : legCurrentPnl(l);
+        const projPx = scenOnList ? legScenarioPrice(l, refShiftedList, nextNDays, ivShiftPp) : l.current;
         const pnlCls = pnl > 0.01 ? 'ob-val-gain' : pnl < -0.01 ? 'ob-val-loss' : '';
         const nameLbl = `${l.lots}x ${F.isoToOpstraExpiry(l.expiry)} ${l.type === 'FUT' ? 'FUTURES' : l.strike + l.type}`;
-        return `<div class="ob-pos-row${!l.enabled ? ' is-disabled' : ''}${l.closed ? ' is-closed' : ''}">
+        const pxTitle = scenOnList ? `Entry ₹${trimZero(l.entry, 2)} · Live ₹${trimZero(l.current, 2)} · Projected ₹${trimZero(projPx, 2)}` : `Entry ₹${trimZero(l.entry, 2)} · Current ₹${trimZero(l.current, 2)}`;
+        return `<div class="ob-pos-row${!l.enabled ? ' is-disabled' : ''}${l.closed ? ' is-closed' : ''}" title="${esc(pxTitle)}">
           <input type="checkbox" class="ob-leg-chk" data-leg-idx="${i}" ${l.enabled ? 'checked' : ''} aria-label="Include ${esc(nameLbl)}">
           <span class="ob-side-badge ${l.side === 1 ? 'is-buy' : 'is-sell'}">${l.side === 1 ? 'B' : 'S'}</span>
           <span class="ob-leg-text">${esc(nameLbl)} - ₹ ${trimZero(l.entry, 2)} <strong class="${pnlCls}">(${trimZero(pnl, 2)})</strong></span>
@@ -1680,6 +1808,7 @@
       try {
         snap = await F.loadSymbolSnapshot(symbol, exchange);
         chainExpiry = snap.defaultExpiry || snap.expiries[0] || '';
+        selectedManualExpiry = chainExpiry;
         if (!keepLegs) {
           legs = [];
           activeTradeId = null;
@@ -1709,7 +1838,10 @@
       refreshInFlight = true;
       try {
         snap = await F.loadSymbolSnapshot(snap.symbol, snap.exchange, true);
-        if (chainOpen && chainExpiry && chainExpiry !== snap.defaultExpiry && snap.isLive) {
+        if (selectedManualExpiry && selectedManualExpiry !== snap.defaultExpiry && snap.isLive) {
+          await F.loadExpiryChain(snap, selectedManualExpiry, true);
+        }
+        if (chainOpen && chainExpiry && chainExpiry !== snap.defaultExpiry && chainExpiry !== selectedManualExpiry && snap.isLive) {
           await F.loadExpiryChain(snap, chainExpiry, true);
         }
         for (const l of legs) {
@@ -1804,6 +1936,16 @@
     el('payoff-cal').addEventListener('click', e => {
       e.stopPropagation();
       if (!activeCal) return;
+      const navYear = e.target.closest('[data-cal-nav-year]');
+      if (navYear) {
+        const dy = +navYear.dataset.calNavYear;
+        const asOf = snap?.asOfDay || F.todayIST();
+        const minY = Number(asOf.slice(0, 4)) || 2026;
+        const maxY = Number(getMaxCalendarDate().slice(0, 4)) || (minY + 5);
+        activeCal.year = Math.max(minY, Math.min(Math.max(maxY, minY + 5), activeCal.year + dy));
+        renderCal();
+        return;
+      }
       const nav = e.target.closest('[data-cal-nav]');
       if (nav) {
         const d = +nav.dataset.calNav;
@@ -1816,14 +1958,16 @@
         return;
       }
       if (e.target.closest('[data-cal-toggle]')) {
-        activeCal.mode = activeCal.mode === 'days' ? 'months' : 'days';
+        activeCal.mode = activeCal.mode === 'days' ? 'months' : activeCal.mode === 'months' ? 'years' : 'days';
         renderCal();
         return;
       }
       const mb = e.target.closest('[data-cal-month]');
       if (mb) { activeCal.month = +mb.dataset.calMonth; activeCal.mode = 'days'; renderCal(); return; }
+      const yb = e.target.closest('[data-cal-year]');
+      if (yb) { activeCal.year = +yb.dataset.calYear; activeCal.mode = 'months'; renderCal(); return; }
       const db = e.target.closest('[data-cal-iso]');
-      if (db) { const iso = db.dataset.calIso; closeCal(); applyPayoffDate(iso); }
+      if (db && !db.disabled) { const iso = db.dataset.calIso; closeCal(); applyPayoffDate(iso); }
     });
 
     el('btn-iv-chart').onclick = () => openIvChartModal();
@@ -1845,8 +1989,13 @@
     el('segment').onchange = () => syncManualForm(true);
     el('expiry').onchange = async () => {
       if (!snap) return;
-      await F.loadExpiryChain(snap, el('expiry').value);
+      const chosen = el('expiry').value;
+      selectedManualExpiry = chosen;
+      const mySeq = ++expiryLoadSeq;
+      await F.loadExpiryChain(snap, chosen);
+      if (mySeq !== expiryLoadSeq) return;
       syncManualForm(true);
+      renderAll();
     };
     el('strike').onchange = () => syncManualForm(true);
     el('opttype').onchange = () => syncManualForm(true);
@@ -1880,7 +2029,7 @@
       }
       customManualPrice = null; customManualIv = null;
       syncManualForm(true, true);
-      if (!payoffDate || payoffDate < snap.asOfDay) payoffDate = getEarliestActiveExpiry() || snap.asOfDay;
+      if (!payoffDate || payoffDate < snap.asOfDay) payoffDate = snap.asOfDay;
       renderAll();
     };
 
@@ -1919,7 +2068,7 @@
           lotSize: snap.lotSize, entry: sideObj.ltp, current: sideObj.ltp, exit: 0,
           iv: sideObj.iv || snap.atmIv || 15, enabled: true, closed: false,
         });
-        if (legs.length === 1) payoffDate = chainExpiry;
+        if (!payoffDate || payoffDate < snap.asOfDay) payoffDate = snap.asOfDay;
         renderAll();
         showToast(`Added ${side === 1 ? 'Buy' : 'Sell'} ${lots}x ${F.isoToOpstraExpiry(chainExpiry)} ${k}${typ} @ ₹${trimZero(sideObj.ltp, 2)}`);
         return;
@@ -2002,6 +2151,12 @@
       renderAll();
     };
     el('pos-list').onclick = e => {
+      if (e.target.closest('[data-reset-scenario]')) {
+        spotShiftPct = 0; ivShiftPp = 0; nextNDays = 0;
+        payoffDate = snap?.asOfDay || F.todayIST();
+        renderAll();
+        return;
+      }
       const chk = e.target.closest('.ob-leg-chk');
       if (chk) {
         const l = legs[+chk.dataset.legIdx];
@@ -2035,7 +2190,7 @@
     };
     el('btn-reset-sl').onclick = () => {
       spotShiftPct = 0; ivShiftPp = 0; nextNDays = 0;
-      payoffDate = getEarliestActiveExpiry() || snap?.asOfDay || F.todayIST();
+      payoffDate = snap?.asOfDay || F.todayIST();
       renderAll();
     };
 

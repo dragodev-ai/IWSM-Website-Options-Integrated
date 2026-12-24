@@ -25,6 +25,7 @@ PUBLIC_GET_PATHS = {
     PREFIX + '/auth/status',
     PREFIX + '/instruments',
     PREFIX + '/expiries',
+    PREFIX + '/expiries-history',
     PREFIX + '/replay',
     PREFIX + '/snapshot',
     PREFIX + '/snapshots/coverage',
@@ -873,6 +874,8 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
         snap_min_exps = []
         parquet_exps = []
         nse_exps = []
+        today_ist = market_status_ist()['dateIST']
+        is_historical_window = bool(start and start < today_ist)
         try:
             snap_exps = snapshots.expiries(underlying, exch, start, end)
             snap_min_exps = snapshots.minute_expiries(underlying, exch, start, end)
@@ -888,17 +891,16 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
             try:
                 nb = NiftyBackup()
                 nifty_min_exps = nb.minute_expiries(start, end)
-                if not parquet_exps:
+                if not parquet_exps or (is_historical_window and not getattr(broker, '_has_mock_transport', False)):
                     local = nb.expiries(start, end)
             except (ValueError, OSError, sqlite3.Error):
                 pass
-        if not local and not parquet_exps and exch == 'nse_fo' and nse_archive.available():
+        if exch == 'nse_fo' and nse_archive.available() and ((not local and not parquet_exps) or (is_historical_window and not local and not getattr(broker, '_has_mock_transport', False))):
             try:
                 nse_exps = await asyncio.to_thread(nse_archive.expiries, underlying, start, end)
             except (ValueError, OSError, sqlite3.Error):
                 nse_exps = []
 
-        today_ist = market_status_ist()['dateIST']
         effective_min_iso = start if (start and re.fullmatch(r'\d{4}-\d{2}-\d{2}', start)) else today_ist
         minute_exps = _sort_broker_expiries([*snap_min_exps, *parquet_exps, *nifty_min_exps], effective_min_iso)
         has_minute_hist = bool(minute_exps or snap_exps)
@@ -1006,6 +1008,100 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                     }
             raise
 
+    expiries_history_cache = {}
+
+    @app.get(PREFIX + '/expiries-history')
+    async def expiries_history(underlying: str = 'NIFTY', exch: str = 'nse_fo', years: int = 5):
+        from nifty_backup import NiftyBackup
+
+        sym = str(underlying or 'NIFTY').strip().upper()
+        exch_norm = str(exch or 'nse_fo').strip().lower()
+        if not re.fullmatch(r'[A-Z0-9&._-]{1,40}', sym) or exch_norm not in ('nse_fo', 'bse_fo'):
+            raise HTTPException(422, 'Invalid underlying or exchange')
+        yrs = max(1, min(10, int(years or 5)))
+        ckey = (exch_norm, sym, yrs)
+        hit = expiries_history_cache.get(ckey)
+        if hit and time.monotonic() - hit[0] < 1800:
+            return hit[1]
+
+        today_ist = market_status_ist()['dateIST']
+        by_iso = {}
+
+        def _merge(items):
+            for it in items or []:
+                iso = it.get('iso')
+                if not iso:
+                    continue
+                cur = by_iso.get(iso)
+                if cur is None:
+                    by_iso[iso] = dict(it)
+                else:
+                    if it.get('firstDate') and (not cur.get('firstDate') or it['firstDate'] < cur['firstDate']):
+                        cur['firstDate'] = it['firstDate']
+                    if it.get('lastDate') and (not cur.get('lastDate') or it['lastDate'] > cur['lastDate']):
+                        cur['lastDate'] = it['lastDate']
+                    if it.get('hasMinute'):
+                        cur['hasMinute'] = True
+
+        if parquet_store.supports(sym, exch_norm):
+            try:
+                _merge(await asyncio.to_thread(parquet_store.all_expiries_history, sym, exch_norm))
+            except Exception:
+                pass
+        if sym == 'NIFTY' and exch_norm == 'nse_fo':
+            try:
+                _merge(await asyncio.to_thread(NiftyBackup().all_expiries_history))
+            except Exception:
+                pass
+        if exch_norm == 'nse_fo' and nse_archive.available():
+            # For NIFTY, nifty.sqlite3 already covers 2021-11..2026-11; supplement recent Nov-Dec 2026 & other stocks via archive
+            if sym != 'NIFTY' or not by_iso:
+                try:
+                    _merge(await asyncio.to_thread(nse_archive.all_expiries_history, sym, yrs))
+                except Exception:
+                    pass
+            else:
+                # Supplement any expiries from archive entries newer than max nifty.sqlite3 date
+                try:
+                    max_nb = max((v.get('lastDate') or '') for v in by_iso.values())
+                    recent_entries = [e for e in nse_archive._entries() if e['date'] > max_nb and sym in e.get('symbols', {})]
+                    for entry in recent_entries[::3] + (recent_entries[-1:] if recent_entries else []):
+                        contracts, _, _ = await asyncio.to_thread(nse_archive._read_symbol_day, entry, sym)
+                        for c in contracts:
+                            if c['type'] != 'FUT':
+                                _merge([{'iso': c['expiry'], 'code': iso_to_broker_expiry(c['expiry']), 'firstDate': entry['date'], 'lastDate': entry['date'], 'hasMinute': False}])
+                except Exception:
+                    pass
+
+        arch_cov = nse_archive.coverage(sym) if (exch_norm == 'nse_fo' and nse_archive.available()) else {}
+        pq_cov_list = parquet_store.coverage(sym, exch_norm).get('symbols', []) if parquet_store.supports(sym, exch_norm) else []
+        pq_cov = pq_cov_list[0] if pq_cov_list else {}
+
+        # Filter to expiries <= today_ist + 365d (include all historical past expiries & active near expiries)
+        ordered = [by_iso[k] for k in sorted(by_iso)]
+        past_only = [x for x in ordered if x['iso'] < today_ist]
+        earliest = min((x for x in [arch_cov.get('earliestDate'), pq_cov.get('earliestDate'), ordered[0]['firstDate'] if ordered else None] if x), default=None)
+        latest = max((x for x in [arch_cov.get('latestDate'), pq_cov.get('latestDate'), ordered[-1]['lastDate'] if ordered else None] if x), default=None)
+
+        payload = {
+            'symbol': sym,
+            'exchange': exch_norm,
+            'asOf': today_ist,
+            'earliestDate': earliest,
+            'latestDate': latest,
+            'tradingDays': arch_cov.get('tradingDays') or 0,
+            'hasMinuteArchive': bool(pq_cov),
+            'minuteEarliestDate': pq_cov.get('earliestDate'),
+            'minuteLatestDate': pq_cov.get('latestDate'),
+            'totalExpiries': len(ordered),
+            'pastExpiryCount': len(past_only),
+            'expiries': ordered,
+        }
+        if len(expiries_history_cache) >= 64:
+            expiries_history_cache.pop(next(iter(expiries_history_cache)))
+        expiries_history_cache[ckey] = (time.monotonic(), payload)
+        return payload
+
     @app.get(PREFIX + '/option-chain')
     async def chain(req: Request, underlying: str, expiry: str, interval: int = 10, exch: str = 'nse_fo'):
         return await market(req, 'option-chain', exch, underlying, expiry, interval)
@@ -1109,7 +1205,8 @@ def build():
     folder.mkdir(parents=True, exist_ok=True)
     safe_env = folder / 'aliceblue.env'
     env_file = here / '.env'
-    config = settings([env_file, root / '.env', safe_env])
+    from market_data_paths import resolve_extra_env_files
+    config = settings([*resolve_extra_env_files(root), env_file, root / '.env', safe_env])
     config.setdefault('ALICEBLUE_APP_CODE', '')
     config.setdefault('ALICEBLUE_API_SECRET', '')
     config['ALICEBLUE_SESSION_ENCRYPTION_KEY'] = ensure_session_key(folder, config)

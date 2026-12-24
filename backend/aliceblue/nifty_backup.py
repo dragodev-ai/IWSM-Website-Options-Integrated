@@ -4,7 +4,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from datetime import date, datetime
 
-_MARKET_DATA_DIR = Path(os.environ['IWSM_MARKET_DATA_DIR']) if os.environ.get('IWSM_MARKET_DATA_DIR') else (Path(__file__).resolve().parents[2] / 'market-data')
+from market_data_paths import resolve_market_data_dir
+
+_MARKET_DATA_DIR = resolve_market_data_dir()
 DEFAULT_ROOT = _MARKET_DATA_DIR / 'nifty-backup'
 
 
@@ -96,6 +98,28 @@ class NiftyBackup:
                 except sqlite3.OperationalError:
                     pass
             return [datetime.strptime(exp, '%Y-%m-%d').strftime('%d%b%y').upper() for exp in sorted(found)]
+
+    def all_expiries_history(self):
+        """Return every distinct NIFTY option expiry in the 5-year SQLite backup with first/last observed trade date."""
+        with self.connect() as c:
+            rows = c.execute(
+                "SELECT expiry, MIN(date) AS first_d, MAX(date) AS last_d FROM quotes WHERE type!='FUT' GROUP BY expiry ORDER BY expiry"
+            ).fetchall()
+            out = []
+            for r in rows:
+                exp = r['expiry']
+                try:
+                    code = datetime.strptime(exp, '%Y-%m-%d').strftime('%d%b%y').upper()
+                except ValueError:
+                    continue
+                out.append({
+                    'iso': exp,
+                    'code': code,
+                    'firstDate': r['first_d'],
+                    'lastDate': r['last_d'],
+                    'hasMinute': False,
+                })
+            return out
 
     def remember(self, dataset, kind):
         if not dataset.get('contracts') or any(r.get('symbol') != 'NIFTY' for r in dataset['contracts']):
@@ -193,11 +217,22 @@ class NiftyBackup:
             if not start:
                 raise ValueError('No backup records for this expiry')
             rows = c.execute(
-                'select * from quotes where expiry=? and date>=? and date<=? order by date,strike,type',
-                (exp, start, eff_end),
+                "select * from quotes where (expiry=? or (type='FUT' and expiry>=date and substr(expiry,1,7)=substr(?,1,7))) and date>=? and date<=? order by date,strike,type",
+                (exp, exp, start, eff_end),
             ).fetchall()
-            if not rows:
+            if not rows or not any(r['type'] != 'FUT' for r in rows):
                 raise ValueError('No backup records for this expiry/date window')
+            # Ensure front unexpired FUT is present even if weekly expiry crosses month boundary
+            if not any(r['type'] == 'FUT' for r in rows):
+                fut_rows = c.execute(
+                    "select * from quotes where type='FUT' and date>=? and date<=? and expiry>=date order by date, expiry",
+                    (start, eff_end),
+                ).fetchall()
+                seen_fd = set()
+                for fr in fut_rows:
+                    if fr['date'] not in seen_fd:
+                        seen_fd.add(fr['date'])
+                        rows.append(fr)
             refs = []
             try:
                 ohlc_rows = c.execute(

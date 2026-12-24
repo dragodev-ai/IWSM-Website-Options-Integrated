@@ -24,6 +24,7 @@
     if (!['spot', 'future'].includes(basis)) throw Error('Choose a Spot or Futures analysis reference.');
     const v = P.valuation(d, s), positions = v.positions.filter(p => !p.closed && p.enabled !== false);
     const expiry = positions.map(p => p.expiry).sort()[0];
+    const maxExpiry = positions.map(p => p.expiry).sort().at(-1);
     const referenceExpiry = options.expiry || expiry || null;
     const cashSpot = d.spots.get(s.symbol + '|' + s.cursor);
     const future = basis === 'future' && referenceExpiry ? d.records.get([s.symbol, s.cursor, referenceExpiry, 'FUT', 0].join('|')) : null;
@@ -46,7 +47,7 @@
       for (const key in total) total[key] += row.greeks[key] * row.units * row.side;
     }
     const payoffDate = Object.prototype.hasOwnProperty.call(options, 'payoffDate') ? options.payoffDate : expiry;
-    if (typeof payoffDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(payoffDate) || !Number.isFinite(Date.parse(payoffDate + 'T00:00:00Z')) || new Date(payoffDate + 'T00:00:00Z').toISOString().slice(0, 10) !== payoffDate || payoffDate < s.cursor.slice(0, 10) || payoffDate > expiry) throw Error('Choose a valid pay-off date from the replay date through the earliest open expiry.');
+    if (typeof payoffDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(payoffDate) || !Number.isFinite(Date.parse(payoffDate + 'T00:00:00Z')) || new Date(payoffDate + 'T00:00:00Z').toISOString().slice(0, 10) !== payoffDate || payoffDate < s.cursor.slice(0, 10) || payoffDate > maxExpiry) throw Error('Choose a valid pay-off date from the replay date through the open contract expiry.');
     const isExpiryPayoff = payoffDate === expiry;
     const at = Date.parse(payoffDate + 'T15:30:00+05:30'), curve = [];
     const optStrikes = positions.filter(p => p.type !== 'FUT' && finite(p.strike) && p.strike > 0).map(p => p.strike);

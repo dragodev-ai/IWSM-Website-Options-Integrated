@@ -9,13 +9,60 @@ from collections import OrderedDict
 from datetime import date, datetime
 from pathlib import Path
 
-_MARKET_DATA_DIR = Path(os.environ['IWSM_MARKET_DATA_DIR']) if os.environ.get('IWSM_MARKET_DATA_DIR') else (Path(__file__).resolve().parents[2] / 'market-data')
+from market_data_paths import resolve_market_data_dir
+
+_MARKET_DATA_DIR = resolve_market_data_dir()
 DEFAULT_ARCHIVE_ROOT = _MARKET_DATA_DIR / 'nse-derivatives'
 TOOLS_DIR = Path(__file__).resolve().parents[2] / 'tools'
 
 _ENTRY_CACHE = {'mtime': 0.0, 'entries': []}
 _SYMBOL_DAY_CACHE = OrderedDict()
 _MAX_DAY_CACHE = 96
+_SPOT_EOD_CACHE: dict[str, dict[str, float]] = {}
+
+
+def _load_verified_eod_spot_map(symbol: str, market_data_dir: Path) -> dict[str, float]:
+    """Load verified daily cash spot close map from local SQLite / 1m spot Parquet for pre-UDiFF dates."""
+    sym = str(symbol or '').strip().upper()
+    cache_key = f'{market_data_dir}|{sym}'
+    if cache_key in _SPOT_EOD_CACHE:
+        return _SPOT_EOD_CACHE[cache_key]
+    out: dict[str, float] = {}
+    if sym == 'NIFTY':
+        nb_db = market_data_dir / 'nifty-backup' / 'nifty.sqlite3'
+        if nb_db.is_file():
+            try:
+                uri = 'file:' + str(nb_db).replace('\\', '/') + '?mode=ro'
+                conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+                try:
+                    for dt_s, cl in conn.execute('SELECT date, close FROM underlying_ohlc WHERE close > 0'):
+                        out[str(dt_s)] = round(float(cl), 2)
+                except sqlite3.OperationalError:
+                    pass
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+    pq_spot = market_data_dir / 'processed' / 'options_1min' / 'spot' / f'underlying={sym}' / 'spot_1min.parquet'
+    if pq_spot.is_file():
+        try:
+            import polars as pl
+            df = (
+                pl.scan_parquet(str(pq_spot))
+                .with_columns(pl.col('ts').dt.date().alias('d'))
+                .group_by('d')
+                .agg(pl.col('spot').last().alias('close'))
+                .collect()
+            )
+            for d_val, cl in zip(df['d'].to_list(), df['close'].to_list()):
+                if d_val is not None and cl is not None and float(cl) > 0:
+                    d_iso = d_val.isoformat()
+                    if d_iso not in out:
+                        out[d_iso] = round(float(cl), 2)
+        except Exception:
+            pass
+    _SPOT_EOD_CACHE[cache_key] = out
+    return out
 
 
 def _numeric(v):
@@ -242,12 +289,76 @@ class LocalNseArchive:
             chosen = [sym_entries[-1]]
 
         exp_isos = set()
-        for entry in chosen[-5:]:
+        sample_entries = chosen[:5] if len(chosen) <= 5 else [chosen[0], chosen[1], chosen[len(chosen) // 2], chosen[-2], chosen[-1]]
+        for entry in sample_entries:
             contracts, _, _ = self._read_symbol_day(entry, symbol)
             for c in contracts:
                 if c['type'] != 'FUT' and (not start or c['expiry'] >= start):
                     exp_isos.add(c['expiry'])
         return [_iso_to_code(x) for x in sorted(exp_isos)]
+
+    def all_expiries_history(self, symbol: str, years_back: int = 5) -> list:
+        """Return all historical option expiries observed in the archive over the last N years (fast sampled scan)."""
+        symbol = str(symbol or '').strip().upper()
+        if not re.fullmatch(r'[A-Z0-9&._-]{1,40}', symbol):
+            raise ValueError('Invalid NSE symbol')
+        entries = self._entries()
+        sym_entries = [r for r in entries if symbol in r.get('symbols', {})]
+        if not sym_entries:
+            return []
+        latest_d = date.fromisoformat(sym_entries[-1]['date'])
+        cutoff_iso = date(latest_d.year - years_back, latest_d.month, min(latest_d.day, 28)).isoformat()
+        recent_entries = [r for r in sym_entries if r['date'] >= cutoff_iso]
+        if not recent_entries:
+            recent_entries = sym_entries
+        # Fast path: check pre-built 5-year verified static index when available (<1ms),
+        # then supplement only newer archive dates beyond its latestDate!
+        by_exp: dict[str, dict] = {}
+        static_latest = ''
+        idx5y_path = Path(__file__).resolve().parents[2] / 'assets' / 'market-cache' / 'history-5y' / 'index.json'
+        if idx5y_path.is_file():
+            try:
+                idx_doc = json.loads(idx5y_path.read_text(encoding='utf-8'))
+                sym_rec = (idx_doc.get('symbols') or {}).get(symbol)
+                if sym_rec and sym_rec.get('expiries'):
+                    static_latest = str(sym_rec.get('latestDate') or '')
+                    for exp_iso, fd, ld in sym_rec['expiries']:
+                        if exp_iso >= cutoff_iso:
+                            by_exp[exp_iso] = {
+                                'iso': exp_iso,
+                                'code': _iso_to_code(exp_iso),
+                                'firstDate': fd,
+                                'lastDate': ld,
+                                'hasMinute': False,
+                            }
+            except Exception:
+                pass
+
+        scan_entries = [r for r in recent_entries if r['date'] > static_latest] if (by_exp and static_latest) else recent_entries
+        if scan_entries:
+            # Indices can have weekly expiries (scan every 4th trading day); stocks only have monthly expiries (every 15th day captures all 3 active months!)
+            step = 4 if symbol in ('NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50') else 15
+            indices = set(range(0, len(scan_entries), step))
+            indices.add(len(scan_entries) - 1)
+            for idx in sorted(indices):
+                entry = scan_entries[idx]
+                dt = entry['date']
+                contracts, _, _ = self._read_symbol_day(entry, symbol)
+                for c in contracts:
+                    if c['type'] == 'FUT':
+                        continue
+                    exp = c['expiry']
+                    if exp < cutoff_iso:
+                        continue
+                    rec = by_exp.get(exp)
+                    if rec is None:
+                        by_exp[exp] = {'iso': exp, 'code': _iso_to_code(exp), 'firstDate': dt, 'lastDate': dt, 'hasMinute': False}
+                    else:
+                        if dt < rec['firstDate']:
+                            rec['firstDate'] = dt
+                        if dt > rec['lastDate']:
+                            rec['lastDate'] = dt
+        return [by_exp[k] for k in sorted(by_exp)]
 
     def load(self, symbol: str, expiry: str = '', start: str = '', end: str = '', resolve_non_trading: bool = False) -> dict:
         symbol = str(symbol or '').strip().upper()
@@ -295,11 +406,18 @@ class LocalNseArchive:
         contracts = []
         underlying = []
         missing_lots = 0
+        eod_spot_map = _load_verified_eod_spot_map(symbol, self.root.parent)
         for entry in selected:
             day_contracts, spot, day_missing = self._read_symbol_day(entry, symbol)
+            if spot is None:
+                spot = eod_spot_map.get(entry['date'])
+            day_futs = sorted((c for c in day_contracts if c['type'] == 'FUT' and c['expiry'] >= entry['date']), key=lambda x: x['expiry'])
+            front_fut_exp = day_futs[0]['expiry'] if day_futs else ''
             filtered = [
                 c for c in day_contracts
-                if not exp_iso or c['expiry'] == exp_iso or (c['type'] == 'FUT' and c['expiry'][:7] == exp_iso[:7])
+                if not exp_iso
+                or c['expiry'] == exp_iso
+                or (c['type'] == 'FUT' and (c['expiry'][:7] == exp_iso[:7] or c['expiry'] == front_fut_exp))
             ]
             if not any(c['type'] != 'FUT' for c in filtered):
                 continue

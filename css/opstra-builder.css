@@ -449,6 +449,99 @@ html[data-theme="dark"] #builder-start.ob-shell {
   cursor: pointer;
 }
 
+#builder-start .ob-cal-month:hover,
+#builder-start .ob-cal-year:hover { background: var(--ob-soft) !important; }
+#builder-start .ob-cal-month.is-selected,
+#builder-start .ob-cal-year.is-selected { background: var(--ob-action) !important; color: #ffffff !important; border-radius: 4px !important; }
+
+#builder-start .ob-cal-years {
+  max-height: 200px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+#builder-start .ob-cal-year {
+  width: 100% !important;
+  padding: 8px 4px !important;
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--ob-ink) !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  cursor: pointer;
+}
+
+#builder-start .ob-cal-day.is-expiry {
+  position: relative;
+  font-weight: 700 !important;
+}
+
+#builder-start .ob-cal-day.is-expiry::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ob-accent);
+}
+
+#builder-start .ob-cal-day.is-selected::after { background: #ffffff; }
+
+#builder-start .ob-cal-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ob-border-subtle);
+}
+
+#builder-start .ob-cal-preset {
+  flex: 1 1 auto;
+  padding: 4px 6px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  border-radius: 4px !important;
+  border: 1px solid var(--ob-border) !important;
+  background: transparent !important;
+  color: var(--ob-ink) !important;
+  cursor: pointer;
+}
+
+#builder-start .ob-cal-preset:hover { background: var(--ob-soft) !important; color: var(--ob-accent) !important; }
+#builder-start .ob-cal-preset.is-active { background: var(--ob-action) !important; border-color: var(--ob-action) !important; color: #ffffff !important; }
+
+#builder-start .ob-pos-scenario-pill,
+#builder-start .ob-scenario-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  background: var(--ob-soft);
+  border: 1px solid var(--ob-border);
+  color: var(--ob-ink);
+}
+
+#builder-start .ob-pos-reset-date {
+  padding: 2px 8px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  border-radius: 4px !important;
+  border: 1px solid var(--ob-border) !important;
+  background: var(--ob-surface) !important;
+  color: var(--ob-accent) !important;
+  cursor: pointer;
+}
+
 #builder-start .ob-cal-month.is-selected { background: var(--ob-action) !important; color: #ffffff !important; }
 
 /* Card 2: Predefined Strategy Cards & Manual Segment Entry */

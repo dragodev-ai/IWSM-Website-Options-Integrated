@@ -648,6 +648,38 @@ html[data-theme="dark"] #options-simulator .opstra-status.is-error {
   font-weight: 700 !important;
 }
 
+#options-simulator .opstra-cal-quick-years {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--op-border-subtle, var(--op-border));
+}
+
+#options-simulator .opstra-cal-qy {
+  padding: 4px 2px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  border-radius: 4px !important;
+  border: 1px solid var(--op-border) !important;
+  background: transparent !important;
+  color: var(--op-ink) !important;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+#options-simulator .opstra-cal-qy:hover {
+  background: var(--op-soft) !important;
+  color: var(--op-accent) !important;
+}
+
+#options-simulator .opstra-cal-qy.is-active {
+  background: var(--op-action) !important;
+  border-color: var(--op-action) !important;
+  color: var(--op-action-ink) !important;
+}
+
 /* ===== Card 2: Expiry, Record Simulation & 13-Control Playback Toolbar ===== */
 #options-simulator .opstra-controls-section {
   background: var(--op-surface);

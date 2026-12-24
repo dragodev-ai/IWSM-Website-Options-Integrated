@@ -12,6 +12,7 @@ const allowed = new Set([
   'auth/logout',
   'underlyings',
   'expiries',
+  'expiries-history',
   'option-chain',
   'replay',
   'instruments',

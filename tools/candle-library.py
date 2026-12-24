@@ -5,7 +5,11 @@ from pathlib import Path
 
 IST = timezone(timedelta(hours=5, minutes=30))
 INTERVALS = {1, 3, 5, 10, 15, 30, 60, 120, 1440}
-_MARKET_DIR = Path(os.environ['IWSM_MARKET_DATA_DIR']) if os.environ.get('IWSM_MARKET_DATA_DIR') else (Path(__file__).resolve().parent.parent / 'market-data')
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_REPO_ROOT / 'backend' / 'aliceblue'))
+from market_data_paths import resolve_market_data_dir
+
+_MARKET_DIR = resolve_market_data_dir(_REPO_ROOT)
 DEFAULT_DB = _MARKET_DIR / 'candle-library.sqlite3'
 
 

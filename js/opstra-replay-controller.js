@@ -171,6 +171,7 @@
       let viewExpiry = '', payoffDate = '', activeTab = 'payoff', basis = 'spot', recording = false, recordedSimName = '', modal = null;
       let chainRows = [], symbols = ['NIFTY'], archiveDates = [], symbolDates = {}, loading = false;
       let availableExpiries = [], expirySyncKey = '', expirySwitchSeq = 0, tfSwitchSeq = 0, manualLoadSeq = 0, switchSeq = 0;
+      let historicalExpiries = [], historicalExpKey = '';
       let brokerExpiryDetails = {}, brokerAuth = { connected: false };
       let apiBase = '', apiProbePromise = null;
       let activeTimeframe = 5, preferredIntradayTf = 5;
@@ -697,11 +698,118 @@
       ]);
       const STATIC_SNAP_SYMS = new Set(['ADANIGREEN', 'BANKNIFTY', 'NIFTY', 'RELIANCE']);
 
-      const CACHE_VER = '20261216-live1s';
+      const CACHE_VER = '20261224-5y';
       let staticInstCache = null;
       let staticExpCache = null;
       let universalFnoPromise = null;
+      let history5yIndexPromise = null;
+      let history5yIndexData = null;
+      const history5yMonthCache = new Map();
       const staticReplayCache = new Map();
+
+      async function load5yHistoryIndex() {
+        if (history5yIndexData) return history5yIndexData;
+        if (history5yIndexPromise) return history5yIndexPromise;
+        if (root.location?.protocol === 'file:') return null;
+        history5yIndexPromise = fetch('assets/market-cache/history-5y/index.json?v=' + CACHE_VER)
+          .then(r => (r.ok ? r.json() : null))
+          .then(j => { history5yIndexData = j; return j; })
+          .catch(() => null)
+          .finally(() => { history5yIndexPromise = null; });
+        return history5yIndexPromise;
+      }
+
+      async function load5yHistoryMonth(sym, ym) {
+        const key = sym + '|' + ym;
+        if (history5yMonthCache.has(key)) return history5yMonthCache.get(key);
+        if (root.location?.protocol === 'file:') return null;
+        try {
+          const r = await fetch('assets/market-cache/history-5y/' + encodeURIComponent(sym) + '/' + encodeURIComponent(ym) + '.json?v=' + CACHE_VER);
+          if (!r.ok) { history5yMonthCache.set(key, null); return null; }
+          const j = await r.json();
+          history5yMonthCache.set(key, j);
+          return j;
+        } catch {
+          return null;
+        }
+      }
+
+      function unpack5yMonthsDataset(monthChunks, sym, reqExpIso = '', reqStart = '', reqEnd = '') {
+        const typeNames = ['CE', 'PE', 'FUT'];
+        const contracts = [];
+        const underlying = [];
+        const seenU = new Set();
+        let exch = sym === 'SENSEX' ? 'bse_fo' : 'nse_fo';
+        for (const chunk of monthChunks) {
+          if (!chunk || !Array.isArray(chunk.d)) continue;
+          if (chunk.x) exch = chunk.x;
+          const dates = chunk.d, exps = chunk.e || [], lots = chunk.l || [];
+          const uMap = new Map(chunk.u || []);
+          const dayRowsMap = new Map();
+          for (const row of chunk.c || []) {
+            const dIdx = row[0], dt = dates[dIdx];
+            if (!dt) continue;
+            if (reqStart && dt < reqStart) continue;
+            if (reqEnd && dt > reqEnd) continue;
+            let arr = dayRowsMap.get(dIdx);
+            if (!arr) { arr = []; dayRowsMap.set(dIdx, arr); }
+            arr.push(row);
+          }
+          for (const [dIdx, rows] of [...dayRowsMap.entries()].sort((a, b) => a[0] - b[0])) {
+            const dt = dates[dIdx], lotVal = lots[dIdx] || 1;
+            const futExps = rows.filter(r => r[2] === 2 && exps[r[1]] >= dt).map(r => exps[r[1]]).sort();
+            const frontFut = futExps[0] || '';
+            let addedOpt = false;
+            const dayOut = [];
+            for (const [, eIdx, tc, strike, close, oi, vol] of rows) {
+              const expIso = exps[eIdx];
+              if (!expIso) continue;
+              const typ = typeNames[tc] || 'CE';
+              if (reqExpIso && typ !== 'FUT' && expIso !== reqExpIso) continue;
+              if (reqExpIso && typ === 'FUT' && expIso.slice(0, 7) !== reqExpIso.slice(0, 7) && expIso !== frontFut) continue;
+              if (typ !== 'FUT') addedOpt = true;
+              dayOut.push({
+                timestamp: dt + 'T15:30',
+                symbol: sym,
+                expiry: expIso,
+                type: typ,
+                strike: typ === 'FUT' ? 0 : strike,
+                close,
+                lotSize: lotVal,
+                oi: oi > 0 ? oi : null,
+                volume: vol > 0 ? vol : null,
+              });
+            }
+            if (!addedOpt) continue;
+            contracts.push(...dayOut);
+            const sp = uMap.get(dIdx);
+            if (sp > 0 && !seenU.has(dt)) {
+              seenU.add(dt);
+              underlying.push({ timestamp: dt + 'T15:30', symbol: sym, close: sp });
+            }
+          }
+        }
+        if (!contracts.some(c => c.type !== 'FUT')) return null;
+        const firstDt = contracts[0].timestamp.slice(0, 10);
+        const lastDt = contracts.at(-1).timestamp.slice(0, 10);
+        return {
+          dataset: {
+            source: 'Verified 5-Year NSE/BSE Historical Archive (' + sym + ')',
+            contracts,
+            underlying,
+            metadata: {
+              exchange: exch,
+              dataSourceStatus: 'HISTORICAL',
+              resolution: 'daily close',
+              modelled: false,
+              synthetic: false,
+              quoteTiming: 'Official NSE/BSE daily derivative close (15:30 IST)',
+            },
+          },
+          asOf: lastDt,
+          notice: 'Loaded verified 5-year historical archive for ' + sym + ' (' + isoToDDMMYYYY(firstDt) + ' to ' + isoToDDMMYYYY(lastDt) + ').',
+        };
+      }
 
       async function loadUniversalFnoBundle() {
         if (root.IWSMFnoArchiveBundle) return root.IWSMFnoArchiveBundle;
@@ -800,7 +908,20 @@
 
         if (p === '/api/aliceblue/health') return jsonSynthResponse({ service: 'iwsm-market-data', ready: true, provider: 'cdn-cache', marketStatus: mkt });
         if (p === '/api/aliceblue/auth/status') return jsonSynthResponse({ connected: true, verified: true, marketStatus: mkt });
-        if (p === '/api/aliceblue/market-status') return jsonSynthResponse({ marketStatus: mkt, snapshotCoverage: { hasSnapshots: false } });
+        if (p === '/api/aliceblue/market-status') {
+          const sym = (q.get('underlying') || '').toUpperCase();
+          const exch = (q.get('exch') || '').toLowerCase();
+          const idx5y = await load5yHistoryIndex();
+          const sym5y = sym ? idx5y?.symbols?.[sym] : null;
+          const covSyms = sym5y && (!exch || sym5y.exchange === exch)
+            ? [{ symbol: sym, exchange: sym5y.exchange, earliestDate: sym5y.earliestDate, latestDate: sym5y.latestDate }]
+            : [];
+          return jsonSynthResponse({
+            marketStatus: mkt,
+            snapshotCoverage: { hasSnapshots: false },
+            parquetCoverage: { symbols: covSyms },
+          });
+        }
         if (p === '/api/aliceblue/instruments') {
           if (!staticInstCache) {
             const r = await fetch('assets/market-cache/instruments.json?v=' + CACHE_VER);
@@ -810,11 +931,91 @@
           return jsonSynthResponse(staticInstCache);
         }
 
+        if (p === '/api/aliceblue/expiries-history') {
+          const sym = (q.get('underlying') || 'NIFTY').toUpperCase();
+          const exch = (q.get('exch') || 'nse_fo').toLowerCase();
+          const idx5y = await load5yHistoryIndex();
+          const sym5y = idx5y?.symbols?.[sym];
+          if (sym5y && (!exch || sym5y.exchange === exch)) {
+            const ordered = (sym5y.expiries || []).map(([iso, firstDate, lastDate]) => ({
+              iso,
+              code: isoToBrokerCode(iso),
+              firstDate,
+              lastDate,
+              hasMinute: false,
+            }));
+            return jsonSynthResponse({
+              symbol: sym,
+              exchange: sym5y.exchange,
+              asOf: mkt.dateIST,
+              earliestDate: sym5y.earliestDate,
+              latestDate: sym5y.latestDate,
+              tradingDays: sym5y.tradingDays || 0,
+              hasMinuteArchive: false,
+              totalExpiries: ordered.length,
+              pastExpiryCount: ordered.filter(x => x.iso < mkt.dateIST).length,
+              expiries: ordered,
+            });
+          }
+          return jsonSynthResponse({ symbol: sym, exchange: exch, asOf: mkt.dateIST, earliestDate: null, latestDate: null, tradingDays: 0, totalExpiries: 0, pastExpiryCount: 0, expiries: [] });
+        }
+
         if (p === '/api/aliceblue/expiries') {
           const sym = (q.get('underlying') || 'NIFTY').toUpperCase();
           const exch = (q.get('exch') || 'nse_fo').toLowerCase();
           const start = q.get('start') || '';
           const end = q.get('end') || '';
+
+          // 0. Check 5-year static historical archive first whenever requesting a historical date (< todayIST)
+          if (start && start < mkt.dateIST) {
+            const idx5y = await load5yHistoryIndex();
+            const sym5y = idx5y?.symbols?.[sym];
+            if (sym5y && sym5y.exchange === exch && start >= sym5y.earliestDate && start <= sym5y.latestDate) {
+              const effEnd = end && end >= start ? end : addCalendarDays(start, 6);
+              const ymSet = [...new Set([start.slice(0, 7), effEnd.slice(0, 7)])].filter(m => sym5y.months.includes(m));
+              if (!ymSet.length) {
+                const nearestM = sym5y.months.find(m => m >= start.slice(0, 7)) || sym5y.months.at(-1);
+                if (nearestM) ymSet.push(nearestM);
+              }
+              const chunks = (await Promise.all(ymSet.map(ym => load5yHistoryMonth(sym, ym)))).filter(Boolean);
+              const expSet = new Set();
+              let matchDay = '';
+              for (const ch of chunks) {
+                const dts = ch.d || [];
+                const hitDates = dts.filter(dt => dt >= start && dt <= effEnd);
+                const chosenDates = hitDates.length ? hitDates.slice(0, 5) : dts.filter(dt => dt <= effEnd).slice(-2);
+                for (const dt of chosenDates) {
+                  if (!matchDay) matchDay = dt;
+                  const di = dts.indexOf(dt);
+                  for (const row of ch.c || []) {
+                    if (row[0] === di && row[2] !== 2) {
+                      const eIso = ch.e[row[1]];
+                      if (eIso && eIso >= start) expSet.add(eIso);
+                    }
+                  }
+                }
+              }
+              if (expSet.size) {
+                const sortedIsos = [...expSet].sort();
+                const codes = sortedIsos.map(isoToBrokerCode);
+                const refD = matchDay || start;
+                return jsonSynthResponse({
+                  expiries: codes,
+                  minuteExpiries: [],
+                  historicalOnly: true,
+                  parquetMinuteAvailable: false,
+                  expiryDetails: sortedIsos.map((iso, idx) => ({
+                    expiry: codes[idx],
+                    iso,
+                    cycle: 'monthly',
+                    dte: Math.max(0, Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(refD + 'T00:00:00Z')) / 86400000)),
+                  })),
+                  marketStatus: mkt,
+                  source: 'Verified 5-Year Historical Archive (' + sym + ')',
+                });
+              }
+            }
+          }
 
           // 1. BSE SENSEX static 1-min cache
           if (exch === 'bse_fo' && sym === 'SENSEX' && root.location?.protocol !== 'file:') {
@@ -961,6 +1162,35 @@
           }
           if (staticReplayCache.has(cacheKey)) return jsonSynthResponse(staticReplayCache.get(cacheKey));
 
+          // Check 5-year chunked historical archive (2021-10 .. 2026-12) for any historical start or expired contract!
+          if (!isSnap && (reqStart || (reqExpIso && reqExpIso < mkt.dateIST))) {
+            const idx5y = await load5yHistoryIndex();
+            const sym5y = idx5y?.symbols?.[sym];
+            if (sym5y) {
+              const effStart = reqStart || addCalendarDays(reqExpIso, -6);
+              const effEnd = reqEnd || (reqExpIso && reqExpIso >= effStart ? reqExpIso : addCalendarDays(effStart, 6));
+              if (effStart <= sym5y.latestDate && effEnd >= sym5y.earliestDate) {
+                const ymCand = [...new Set([
+                  addCalendarDays(effStart, -4).slice(0, 7),
+                  effStart.slice(0, 7),
+                  effEnd.slice(0, 7),
+                ])].filter(m => sym5y.months.includes(m));
+                const chunks = (await Promise.all(ymCand.map(ym => load5yHistoryMonth(sym, ym)))).filter(Boolean);
+                let unpacked5y = unpack5yMonthsDataset(chunks, sym, reqExpIso, effStart, effEnd);
+                if (!unpacked5y) {
+                  // Weekend/holiday tolerance: expand +/-5 calendar days inside the same chunks
+                  const loPad = addCalendarDays(effStart, -5);
+                  const hiPad = reqExpIso ? (addCalendarDays(effEnd, 5) > reqExpIso ? reqExpIso : addCalendarDays(effEnd, 5)) : addCalendarDays(effEnd, 5);
+                  unpacked5y = unpack5yMonthsDataset(chunks, sym, reqExpIso, loPad, hiPad);
+                }
+                if (unpacked5y) {
+                  staticReplayCache.set(cacheKey, unpacked5y);
+                  return jsonSynthResponse(unpacked5y);
+                }
+              }
+            }
+          }
+
           // Check embedded NIFTY Oct 2026 historical sample (2026-10-09..2026-10-19)
           const hist = root.IWSMNSEHistory;
           if (hist && sym === 'NIFTY' && reqStart) {
@@ -977,10 +1207,14 @@
             }
           }
 
-          // Fall back to universal 227-stock 25-day archive (2026-10-27 .. 2026-12-02)
+          // Fall back to universal recent archive ONLY if requested date falls inside its date window (never snap 2021-2025 dates forward to Dec 2026!)
           const fnoBundle = await loadUniversalFnoBundle();
-          const unpacked = unpackUniversalFnoDataset(fnoBundle, sym, reqExp, reqStart, reqEnd);
-          if (unpacked) return jsonSynthResponse(unpacked);
+          const bDatesAll = fnoBundle?.dates || [];
+          const allowBundle = !reqStart || !bDatesAll.length || (reqStart >= addCalendarDays(bDatesAll[0], -7) && reqStart <= addCalendarDays(bDatesAll.at(-1), 7));
+          if (allowBundle) {
+            const unpacked = unpackUniversalFnoDataset(fnoBundle, sym, reqExp, reqStart, reqEnd);
+            if (unpacked) return jsonSynthResponse(unpacked);
+          }
 
           return jsonSynthResponse({ detail: 'No option-chain data available for ' + sym + (reqStart ? ' on ' + isoToDDMMYYYY(reqStart) : '') + '.' }, 404);
         }
@@ -989,19 +1223,39 @@
           const mode = q.get('mode') || 'catalog';
           const reqSym = (q.get('symbol') || 'NIFTY').toUpperCase();
           const fnoBundle = await loadUniversalFnoBundle();
+          const idx5y = await load5yHistoryIndex();
           if (mode === 'catalog') {
-            if (fnoBundle?.symbols) {
-              const syms = Object.keys(fnoBundle.symbols).sort();
-              const sd = {};
-              for (const k of syms) sd[k] = fnoBundle.dates;
-              return jsonSynthResponse({ success: true, symbols: syms, dates: fnoBundle.dates, symbolDates: sd });
+            const symSet = new Set(Object.keys(fnoBundle?.symbols || {}));
+            const sd = {};
+            const allDatesSet = new Set(fnoBundle?.dates || []);
+            for (const k of symSet) sd[k] = (fnoBundle?.dates || []).slice();
+            if (idx5y?.symbols) {
+              for (const [k, info] of Object.entries(idx5y.symbols)) {
+                if (info.exchange === 'bse_fo') continue;
+                symSet.add(k);
+                const expDays = [];
+                for (const [iso, fd, ld] of info.expiries || []) {
+                  if (fd) { expDays.push(fd); allDatesSet.add(fd); }
+                  if (ld) { expDays.push(ld); allDatesSet.add(ld); }
+                  if (iso && iso <= mkt.dateIST) { expDays.push(iso); allDatesSet.add(iso); }
+                }
+                sd[k] = [...new Set([...(sd[k] || []), ...expDays])].sort();
+              }
             }
-            const hist = root.IWSMNSEHistory;
-            const allDates = [...new Set((hist?.underlying || []).map(u => String(u.timestamp || u.date || '').slice(0, 10)).filter(Boolean))].sort();
-            return jsonSynthResponse({ success: true, symbols: ['NIFTY'], dates: allDates, symbolDates: { NIFTY: allDates } });
+            const syms = [...symSet].sort();
+            return jsonSynthResponse({ success: true, symbols: syms, dates: [...allDatesSet].sort(), symbolDates: sd });
           }
           if (mode === 'load' || mode === 'window') {
-            const unpacked = unpackUniversalFnoDataset(fnoBundle, reqSym, '', q.get('start') || '', q.get('end') || '');
+            const reqS = q.get('start') || '', reqE = q.get('end') || '';
+            const sym5y = idx5y?.symbols?.[reqSym];
+            if (sym5y && reqS && reqS >= sym5y.earliestDate && reqS <= sym5y.latestDate) {
+              const effE = reqE && reqE >= reqS ? reqE : addCalendarDays(reqS, 14);
+              const ymSet = [...new Set([reqS.slice(0, 7), effE.slice(0, 7)])].filter(m => sym5y.months.includes(m));
+              const chunks = (await Promise.all(ymSet.map(ym => load5yHistoryMonth(reqSym, ym)))).filter(Boolean);
+              const unpacked5y = unpack5yMonthsDataset(chunks, reqSym, '', reqS, effE);
+              if (unpacked5y) return jsonSynthResponse({ success: true, ...unpacked5y });
+            }
+            const unpacked = unpackUniversalFnoDataset(fnoBundle, reqSym, '', reqS, reqE);
             if (unpacked) return jsonSynthResponse({ success: true, ...unpacked });
             const hist = root.IWSMNSEHistory;
             if (hist && reqSym === 'NIFTY') {
@@ -1112,10 +1366,13 @@
           }
           if (preferredStart <= avail.at(-1)) {
             const idx = avail.findIndex(dt => dt >= preferredStart);
-            if (idx >= 0) {
+            if (idx >= 0 && Math.abs((Date.parse(avail[idx] + 'T00:00:00Z') - Date.parse(preferredStart + 'T00:00:00Z')) / 86400000) <= 14) {
               const slice = avail.slice(Math.max(0, idx - 2), Math.min(avail.length, idx + 8));
               return { start: slice[0], end: slice.at(-1) };
             }
+          }
+          if (preferredStart && preferredEnd && preferredStart <= preferredEnd && (Date.parse(preferredEnd) - Date.parse(preferredStart)) / 86400000 <= 30) {
+            return { start: preferredStart, end: preferredEnd };
           }
         }
         const recent = avail.slice(-8);
@@ -1181,7 +1438,8 @@
       function analysis(atmIvPct = null) {
         const open = P.valuation(d, s).positions.filter(p => !p.closed && p.enabled !== false);
         const first = open.map(p => p.expiry).sort()[0];
-        if (first && (!payoffDate || payoffDate < s.cursor.slice(0, 10) || payoffDate > first)) payoffDate = first;
+        const lastExp = open.map(p => p.expiry).sort().at(-1);
+        if (first && (!payoffDate || payoffDate < s.cursor.slice(0, 10) || (lastExp && payoffDate > lastExp))) payoffDate = first;
         const cashSpot = d.spots.get(s.symbol + '|' + s.cursor);
         const fut = currentFuture();
         const effBasis = basis === 'spot' && (!Number.isFinite(cashSpot) || cashSpot <= 0) && fut ? 'future' : basis;
@@ -1288,6 +1546,10 @@
         const set = new Set();
         const perSym = symbolDates[sym] || archiveDates || [];
         for (const dt of perSym) set.add(dt);
+        for (const h of historicalExpiries || []) {
+          if (h.firstDate) set.add(h.firstDate);
+          if (h.lastDate) set.add(h.lastDate);
+        }
         if (d) {
           for (const fr of P.frames(d, s)) set.add(fr.slice(0, 10));
         }
@@ -1304,13 +1566,14 @@
         if (!pop) return;
 
         const today = todayIST();
+        const curYr = Number(today.slice(0, 4));
         const selectedIso = which === 'start'
           ? (s?.cursor?.slice(0, 10) || today)
           : (payoffDate || viewExpiry || s?.cursor?.slice(0, 10) || today);
         const availSet = which === 'start' ? getAvailableDateSetForCalendar() : null;
         const minPayoff = which === 'payoff' ? (s?.cursor?.slice(0, 10) || '') : '';
         const openLegs = s && d ? P.valuation(d, s).positions.filter(p => !p.closed && p.enabled !== false) : [];
-        const maxPayoff = which === 'payoff' ? (openLegs.map(p => p.expiry).sort()[0] || viewExpiry || '') : '';
+        const maxPayoff = which === 'payoff' ? (openLegs.map(p => p.expiry).sort().at(-1) || viewExpiry || '') : '';
 
         let bodyHtml = '';
         let titleLabel = MONTH_NAMES_FULL[month] + ' ' + year;
@@ -1346,22 +1609,33 @@
             '<button type="button" class="opstra-cal-month' + (idx === month ? ' is-selected' : '') + '" data-cal-month="' + idx + '">' + mName + '</button>'
           ).join('') + '</div>';
         } else {
-          const curYr = Number(today.slice(0, 4));
           const years = [];
-          for (let y = curYr + 1; y >= 2017; y--) years.push(y);
+          const maxYr = which === 'payoff' ? curYr + 5 : curYr;
+          for (let y = maxYr; y >= 2017; y--) years.push(y);
           titleLabel = 'Select Year';
           bodyHtml = '<div class="opstra-cal-years">' + years.map(y =>
             '<button type="button" class="opstra-cal-year' + (y === year ? ' is-selected' : '') + '" data-cal-year="' + y + '">' + y + '</button>'
           ).join('') + '</div>';
         }
 
+        const quickYearsHtml = which === 'start'
+          ? '<div class="opstra-cal-quick-years" aria-label="Quick year jump">' +
+              [curYr, curYr - 1, curYr - 2, curYr - 3, curYr - 4, curYr - 5].map(y =>
+                '<button type="button" class="opstra-cal-qy' + (y === year ? ' is-active' : '') + '" data-cal-quick-year="' + y + '">' + y + '</button>'
+              ).join('') +
+            '</div>'
+          : '';
+
         pop.innerHTML =
           '<div class="opstra-cal-head">' +
-          '<button type="button" class="opstra-cal-nav" data-cal-nav="-1" aria-label="Previous">‹</button>' +
-          '<button type="button" class="opstra-cal-title" data-cal-mode-toggle="1">' + esc(titleLabel) + '</button>' +
-          '<button type="button" class="opstra-cal-nav" data-cal-nav="1" aria-label="Next">›</button>' +
+          '<button type="button" class="opstra-cal-nav" data-cal-nav-year="-1" title="Previous Year" aria-label="Previous Year">«</button>' +
+          '<button type="button" class="opstra-cal-nav" data-cal-nav="-1" title="Previous Month" aria-label="Previous Month">‹</button>' +
+          '<button type="button" class="opstra-cal-title" data-cal-mode-toggle="1" title="Switch Month/Year view">' + esc(titleLabel) + '</button>' +
+          '<button type="button" class="opstra-cal-nav" data-cal-nav="1" title="Next Month" aria-label="Next Month">›</button>' +
+          '<button type="button" class="opstra-cal-nav" data-cal-nav-year="1" title="Next Year" aria-label="Next Year">»</button>' +
           '</div>' +
-          bodyHtml;
+          bodyHtml +
+          quickYearsHtml;
         pop.hidden = false;
       }
 
@@ -1453,14 +1727,14 @@
         if (!s || !d || !/^\d{4}-\d{2}-\d{2}$/.test(nextIso)) { render(); return; }
         const curDay = s.cursor.slice(0, 10);
         const openLegs = P.valuation(d, s).positions.filter(p => !p.closed && p.enabled !== false);
-        const maxExp = openLegs.map(p => p.expiry).sort()[0] || viewExpiry || '';
+        const maxExp = openLegs.map(p => p.expiry).sort().at(-1) || viewExpiry || '';
         if (nextIso < curDay) {
           msg('Pay-off Date (' + isoToDDMMYYYY(nextIso) + ') must be on or after Start Date (' + isoToDDMMYYYY(curDay) + ').', true, true);
           render();
           return;
         }
         if (maxExp && nextIso > maxExp) {
-          msg('Pay-off Date (' + isoToDDMMYYYY(nextIso) + ') cannot exceed earliest contract Expiry (' + isoToDDMMYYYY(maxExp) + ').', true, true);
+          msg('Pay-off Date (' + isoToDDMMYYYY(nextIso) + ') cannot exceed furthest contract Expiry (' + isoToDDMMYYYY(maxExp) + ').', true, true);
           render();
           return;
         }
@@ -1611,6 +1885,7 @@
           }
         }
         for (const sym of symbols) {
+          if (['SENSEX', 'BANKEX', 'SENSEX50'].includes(sym)) continue;
           const key = 'nse_fo|' + sym;
           if (!map.has(key)) map.set(key, { symbol: sym, underlying: sym, exchange: 'nse_fo', kind: ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50'].includes(sym) ? 'index' : 'stock' });
         }
@@ -1729,11 +2004,28 @@
         return nonExpired || list[0];
       }
 
+      async function syncHistoricalExpiries(force = false) {
+        if (!s || !d) return;
+        const exch = fnoExch();
+        const key = exch + '|' + s.symbol;
+        if (!force && historicalExpKey === key && historicalExpiries.length) return;
+        historicalExpKey = key;
+        try {
+          const j = await brokerApi('expiries-history?' + new URLSearchParams({ underlying: s.symbol, exch, years: '5' }));
+          if (!s || (fnoExch() + '|' + s.symbol) !== key) return;
+          historicalExpiries = Array.isArray(j?.expiries) ? j.expiries : [];
+          renderExpirySelectOnly();
+        } catch {
+          if ((fnoExch() + '|' + (s?.symbol || '')) === key) historicalExpiries = [];
+        }
+      }
+
       async function syncAvailableExpiries(force = false) {
         if (!s || !d) return;
         const exch = fnoExch();
         const curDay = s.cursor.slice(0, 10);
         const key = [exch, s.symbol, curDay].join('|');
+        syncHistoricalExpiries(false).catch(() => {});
         if (!force && expirySyncKey === key && availableExpiries.length) return;
         expirySyncKey = key;
         try {
@@ -1751,12 +2043,29 @@
         const curDay = s.cursor.slice(0, 10);
         const frameExps = [...new Set((d.byFrame.get(s.symbol + '|' + s.cursor) || []).filter(q => q.type !== 'FUT').map(q => q.expiry))].sort();
         const loadedExps = frameExps.length ? frameExps : [...new Set(d.contracts.filter(q => q.symbol === s.symbol && q.type !== 'FUT').map(q => q.expiry))].sort();
-        const allExps = [...new Set([...loadedExps, ...availableExpiries])].filter(e => e >= curDay).sort();
-        const displayExps = allExps.length ? allExps : loadedExps;
-        if (!viewExpiry || !loadedExps.includes(viewExpiry)) viewExpiry = pickDefaultLoadedExpiry(loadedExps, s.cursor) || displayExps[0] || '';
-        el('expiry-select').innerHTML = displayExps
+        const activeExps = [...new Set([...loadedExps, ...availableExpiries])].filter(e => e >= curDay).sort();
+        const displayActive = activeExps.length ? activeExps : loadedExps;
+        if (!viewExpiry || !loadedExps.includes(viewExpiry)) viewExpiry = pickDefaultLoadedExpiry(loadedExps, s.cursor) || displayActive[0] || '';
+
+        const activeSet = new Set(displayActive);
+        const todayIso = todayIST();
+        const archiveExps = (historicalExpiries || [])
+          .filter(h => h.iso && h.iso <= todayIso && !activeSet.has(h.iso))
+          .sort((a, b) => b.iso.localeCompare(a.iso));
+
+        const activeHtml = displayActive
           .map(e => '<option value="' + esc(e) + '" ' + (e === viewExpiry ? 'selected' : '') + '>' + esc(isoToOpstraExpiry(e)) + '</option>')
           .join('');
+        if (archiveExps.length) {
+          const prevHtml = archiveExps
+            .map(h => '<option value="' + esc(h.iso) + '" ' + (h.iso === viewExpiry ? 'selected' : '') + '>' + esc(isoToOpstraExpiry(h.iso)) + (h.hasMinute ? ' (1m)' : '') + '</option>')
+            .join('');
+          el('expiry-select').innerHTML =
+            '<optgroup label="Active Expiries (' + esc(isoToDDMMYYYY(curDay)) + ')">' + activeHtml + '</optgroup>' +
+            '<optgroup label="Previous Expiries (5-Year Archive)">' + prevHtml + '</optgroup>';
+        } else {
+          el('expiry-select').innerHTML = activeHtml;
+        }
       }
 
       async function fetchBestIntradayReplay({ sym, exch, anchorDay = '', preferExpiryIso = '', hasOpenLegs = false, strictAnchor = false }) {
@@ -1905,8 +2214,22 @@
         }
 
         const exch = fnoExch(), sym = s.symbol, prevCursor = s.cursor, curDay = prevCursor.slice(0, 10), code = isoToBrokerCode(targetIso);
-        const reqStart = curDay;
-        const reqEnd = targetIso < addCalendarDays(curDay, 6) ? targetIso : addCalendarDays(curDay, 6) > todayIST() ? todayIST() : addCalendarDays(curDay, 6);
+        const isListedOnCurDay = availableExpiries.includes(targetIso) && targetIso >= curDay;
+        const isJumpingToPreviousExpiry = targetIso < curDay || (!isListedOnCurDay && targetIso <= todayIST());
+        let reqStart = curDay;
+        let reqEnd = targetIso < addCalendarDays(curDay, 6) ? targetIso : addCalendarDays(curDay, 6) > todayIST() ? todayIST() : addCalendarDays(curDay, 6);
+        let landDay = curDay;
+
+        if (isJumpingToPreviousExpiry) {
+          userPinnedHistoricalDate = true;
+          const histMeta = (historicalExpiries || []).find(h => h.iso === targetIso);
+          const expEnd = histMeta?.lastDate && histMeta.lastDate <= targetIso ? histMeta.lastDate : targetIso;
+          const rawStart = addCalendarDays(expEnd, -6);
+          reqEnd = expEnd > todayIST() ? todayIST() : expEnd;
+          reqStart = histMeta?.firstDate && histMeta.firstDate > rawStart ? histMeta.firstDate : rawStart;
+          if (reqStart > reqEnd) reqStart = reqEnd;
+          landDay = reqStart;
+        }
 
         const reqGen = ++generation;
         chainRows = [];
@@ -1915,14 +2238,19 @@
           const keepTf = activeTimeframe;
           const j = await brokerApi('replay?' + new URLSearchParams({ underlying: sym, exch, expiry: code, start: reqStart, end: reqEnd }));
           if (myExpSeq !== expirySwitchSeq || reqGen !== generation) return;
-          adopt(j.dataset, null, null, true, false, curDay);
+          adopt(j.dataset, null, null, !isJumpingToPreviousExpiry, false, landDay);
           viewExpiry = targetIso;
           payoffDate = targetIso;
           chainPage = 1;
           if (d.kind !== 'daily' && keepTf < 1440) activeTimeframe = keepTf;
           host.dataset.centeredChainKey = '';
+          expirySyncKey = '';
+          syncAvailableExpiries(true).catch(() => {});
           render();
           persist();
+          if (isJumpingToPreviousExpiry) {
+            msg('Loaded historical expiry ' + isoToOpstraExpiry(targetIso) + ' (' + isoToDDMMYYYY(s.cursor.slice(0, 10)) + ').');
+          }
         } catch (err) {
           if (myExpSeq !== expirySwitchSeq) return;
           render();
@@ -2420,7 +2748,7 @@
       async function refreshPayoffAndQuotes(silent = false) {
         if (refreshInFlight || !s) return { skipped: true };
         if (silent) {
-          if (host.hidden || timer) return { skipped: true };
+          if (host.hidden || timer || activeCalendar || comboOpen || modal) return { skipped: true };
           const isLiveView = Boolean(d?.metadata?.quoteTiming?.startsWith('Snapshot') || s.start === todayIST());
           if (!isLiveView) return { skipped: true };
           const ae = document.activeElement;
@@ -2603,11 +2931,18 @@
           let reqStart = keepHistoricalDay ? cursorDay : defaultStart;
           let reqEnd = keepHistoricalDay ? (addCalendarDays(cursorDay, 6) > now ? now : addCalendarDays(cursorDay, 6)) : now;
 
-          if (choice.exchange === 'bse_fo' && !brokerAuth.connected) {
+          let clampedNotice = '';
+          if (choice.exchange === 'bse_fo') {
             try {
               const stBse = await brokerApi('market-status?' + new URLSearchParams({ underlying: choice.symbol, exch: 'bse_fo' }));
-              const pqLatest = stBse.parquetCoverage?.symbols?.[0]?.latestDate;
-              if (pqLatest && reqEnd > pqLatest) {
+              const pqSym = stBse.parquetCoverage?.symbols?.[0];
+              const pqEarliest = pqSym?.earliestDate;
+              const pqLatest = pqSym?.latestDate;
+              if (pqEarliest && reqStart < pqEarliest) {
+                reqStart = pqEarliest;
+                reqEnd = addCalendarDays(pqEarliest, 4);
+                clampedNotice = choice.symbol + ' archive starts from ' + isoToDDMMYYYY(pqEarliest) + '; aligned to earliest available session.';
+              } else if (!brokerAuth.connected && pqLatest && reqEnd > pqLatest) {
                 reqEnd = pqLatest;
                 reqStart = addCalendarDays(pqLatest, -2);
               }
@@ -2623,12 +2958,12 @@
           try {
             j = await brokerApi('replay?' + new URLSearchParams({ underlying: choice.symbol, exch: choice.exchange, expiry: selected, start: reqStart, end: reqEnd }));
           } catch (firstErr) {
-            if (reqStart === defaultStart && reqEnd === now) throw firstErr;
+            if ((reqStart === defaultStart && reqEnd === now) || (choice.exchange === 'bse_fo' && !brokerAuth.connected)) throw firstErr;
             j = await brokerApi('replay?' + new URLSearchParams({ underlying: choice.symbol, exch: choice.exchange, expiry: selected, start: defaultStart, end: now }));
           }
           if (mySwitch !== switchSeq || request !== generation) return;
-          adopt(j.dataset, null, null, false, false, keepHistoricalDay ? cursorDay : '');
-          msg('');
+          adopt(j.dataset, null, null, false, false, keepHistoricalDay ? reqStart : '');
+          msg(clampedNotice);
         } catch (e) {
           if (mySwitch !== switchSeq || request !== generation) return;
           if (choice.exchange === 'bse_fo') {
@@ -2775,6 +3110,21 @@
         }));
         pop.addEventListener('click', guard(async e => {
           e.stopPropagation();
+          const navYear = e.target.closest('[data-cal-nav-year]');
+          if (navYear && activeCalendar) {
+            const deltaY = +navYear.dataset.calNavYear;
+            const maxY = activeCalendar.which === 'payoff' ? Number(todayIST().slice(0, 4)) + 5 : Number(todayIST().slice(0, 4));
+            activeCalendar.year = Math.max(2017, Math.min(maxY, activeCalendar.year + deltaY));
+            renderCalendarPopover();
+            return;
+          }
+          const qyBtn = e.target.closest('[data-cal-quick-year]');
+          if (qyBtn && activeCalendar) {
+            activeCalendar.year = +qyBtn.dataset.calQuickYear;
+            if (activeCalendar.mode === 'years') activeCalendar.mode = 'days';
+            renderCalendarPopover();
+            return;
+          }
           const nav = e.target.closest('[data-cal-nav]');
           if (nav && activeCalendar) {
             const delta = +nav.dataset.calNav;
@@ -2782,7 +3132,7 @@
               activeCalendar.month += delta;
               if (activeCalendar.month < 0) { activeCalendar.month = 11; activeCalendar.year--; }
               if (activeCalendar.month > 11) { activeCalendar.month = 0; activeCalendar.year++; }
-            } else if (activeCalendar.mode === 'months') {
+            } else if (activeCalendar.mode === 'months' || activeCalendar.mode === 'years') {
               activeCalendar.year += delta;
             }
             renderCalendarPopover();

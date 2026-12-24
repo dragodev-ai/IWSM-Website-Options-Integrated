@@ -189,11 +189,12 @@
       }
       range.value = String(index);
       const change = spot > 0 ? (row.spot / spot - 1) * 100 : null;
-      output.textContent = scenarioName + ' ₹' + money(row.spot) + ' · On Target ₹' + money(row.current) + ' · On ' + targetName + ' ₹' + money(row.expiry);
+      const targetCurveLabel = analysis.targetCurveLabel || 'On Target (T+0)';
+      output.textContent = scenarioName + ' ₹' + money(row.spot) + ' · ' + targetCurveLabel + ' ₹' + money(row.current) + ' · On ' + targetName + ' ₹' + money(row.expiry);
       tooltip.innerHTML =
         '<div><strong>' + (futureBasis ? 'Futures' : 'Spot') + '</strong><strong>₹' + money(row.spot) + '</strong></div>' +
         '<div><span>' + fromLabel + '</span><span>' + (change === null ? '—' : (change >= 0 ? '+' : '') + change.toFixed(2) + '%') + '</span></div>' +
-        '<div><span>On Target (T+0)</span><strong>₹' + money(row.current) + '</strong></div>' +
+        '<div><span>' + esc(targetCurveLabel) + '</span><strong>₹' + money(row.current) + '</strong></div>' +
         '<div><span>On ' + targetName + ' (' + esc(targetDate) + ')</span><strong>₹' + money(row.expiry) + '</strong></div>';
       tooltip.hidden = !showTooltip;
       if (showTooltip) {

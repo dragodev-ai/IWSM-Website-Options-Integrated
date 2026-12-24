@@ -33,7 +33,9 @@ try:
 except ImportError:  # pragma: no cover - graceful fallback when polars is absent
     pl = None  # type: ignore[assignment]
 
-_MARKET_DATA_DIR = Path(os.environ["IWSM_MARKET_DATA_DIR"]) if os.environ.get("IWSM_MARKET_DATA_DIR") else (Path(__file__).resolve().parents[2] / "market-data")
+from market_data_paths import resolve_market_data_dir
+
+_MARKET_DATA_DIR = resolve_market_data_dir()
 DEFAULT_PARQUET_ROOT = _MARKET_DATA_DIR / "processed/options_1min"
 
 SUPPORTED_UNDERLYINGS: dict[tuple[str, str], str] = {
@@ -106,6 +108,7 @@ class Parquet1MinStore:
         self.root = Path(root) if root else None
         self._manifest_cache: dict[str, Any] | None = None
         self._partitions_cache: dict[str, list[dict[str, Any]]] | None = None
+        self._expiries_hist_cache: dict[str, list[dict[str, Any]]] = {}
         self._replay_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 
     def available(self) -> bool:
@@ -300,6 +303,46 @@ class Parquet1MinStore:
                 exp_dates = _query_expiries(max(earliest, d_start - timedelta(days=4)), min(latest, d_end + timedelta(days=4)))
 
         return [iso_to_broker_expiry(d.isoformat()) for d in exp_dates]
+
+    def all_expiries_history(self, symbol: str, exchange: str = "nse_fo") -> list[dict[str, Any]]:
+        """Return every distinct expiry present in installed 1-minute Parquet partitions with min/max trading date."""
+        sym = str(symbol or "").strip().upper()
+        exch = str(exchange or "nse_fo").strip().lower()
+        if not self.supports(sym, exch):
+            return []
+        ckey = f"{exch}|{sym}"
+        if ckey in self._expiries_hist_cache:
+            return self._expiries_hist_cache[ckey]
+        parts = self._partitions_for(sym)
+        if not parts:
+            return []
+        df = (
+            pl.scan_parquet([str(p["path"]) for p in parts])
+            .group_by("expiry")
+            .agg(
+                pl.col("date").min().alias("first_d"),
+                pl.col("date").max().alias("last_d"),
+            )
+            .sort("expiry")
+            .collect()
+        )
+        out: list[dict[str, Any]] = []
+        for row in df.iter_rows(named=True):
+            exp_d = row["expiry"]
+            if exp_d is None:
+                continue
+            iso = exp_d.isoformat()
+            out.append(
+                {
+                    "iso": iso,
+                    "code": iso_to_broker_expiry(iso),
+                    "firstDate": row["first_d"].isoformat() if row["first_d"] is not None else iso,
+                    "lastDate": row["last_d"].isoformat() if row["last_d"] is not None else iso,
+                    "hasMinute": True,
+                }
+            )
+        self._expiries_hist_cache[ckey] = out
+        return out
 
     def load_replay(
         self,
