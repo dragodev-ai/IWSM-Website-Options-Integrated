@@ -57,10 +57,8 @@ function isPermittedOrigin(event, env) {
 }
 
 function withinRateLimit(event) {
-  const ip =
-    getHeader(event.headers, 'x-nf-client-connection-ip') ||
-    (getHeader(event.headers, 'x-forwarded-for') || '').split(',')[0].trim() ||
-    'unknown';
+  // Netlify sets x-nf-client-connection-ip itself; the first X-Forwarded-For value is client-controlled.
+  const ip = getHeader(event.headers, 'x-nf-client-connection-ip') || 'unknown';
   const now = Date.now();
   const recent = (ipHits.get(ip) || []).filter(ts => now - ts < RATE_LIMIT_WINDOW_MS);
   if (recent.length >= RATE_LIMIT_MAX_PER_IP) return false;

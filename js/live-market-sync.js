@@ -18,6 +18,9 @@
 
   const subscribers = new Map();
   let customApiBase = '';
+  // A ?api= link pointing anywhere other than this computer is never applied silently:
+  // it is only pre-filled in the Feed settings so the visitor must confirm it.
+  let pendingUrlApiBase = '';
   let resolvedApiBase = '';
   let backendConnected = false;
   let backendProbed = false;
@@ -69,9 +72,11 @@
           customApiBase = '';
         } else {
           const clean = sanitizeApiUrl(raw);
-          if (clean) {
+          if (clean && /^(127\.0\.0\.1|localhost)$/i.test(new URL(clean).hostname)) {
             customApiBase = clean;
             root.localStorage.setItem(STORAGE_API_KEY, clean);
+          } else if (clean) {
+            pendingUrlApiBase = clean;
           }
         }
       }
@@ -378,7 +383,11 @@
       if (settingsBtn) settingsBtn.setAttribute('aria-expanded', String(popoverOpen));
       if (popoverOpen) {
         const inp = document.getElementById('ils-api-input');
-        if (inp) inp.value = customApiBase || '';
+        if (inp) inp.value = customApiBase || pendingUrlApiBase || '';
+        if (!customApiBase && pendingUrlApiBase) {
+          const msg = document.getElementById('ils-pop-msg');
+          if (msg) { msg.className = 'ils-pop-msg'; msg.textContent = 'A link suggested this data server. Click Save only if you trust it.'; }
+        }
         renderBar();
       }
     };

@@ -10,7 +10,8 @@ function header(headers, key) {
 }
 
 function withinRateLimit(event, limit = 15, windowMs = 60000) {
- const ip = header(event.headers, 'x-nf-client-connection-ip') || (header(event.headers, 'x-forwarded-for') || '').split(',')[0].trim() || 'unknown';
+ // Netlify sets x-nf-client-connection-ip itself; the first X-Forwarded-For value is client-controlled.
+ const ip = header(event.headers, 'x-nf-client-connection-ip') || 'unknown';
  const now = Date.now();
  const recent = (ipHits.get(ip) || []).filter(ts => now - ts < windowMs);
  if (recent.length >= limit) return false;

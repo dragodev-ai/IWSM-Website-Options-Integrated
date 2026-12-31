@@ -15,7 +15,8 @@ const failure = status => reply(status,{success:false,error:status===429?'Too ma
 const isObject = value => value!==null && typeof value==='object' && !Array.isArray(value);
 
 function withinRateLimit(event) {
-  const ip = header(event.headers, 'x-nf-client-connection-ip') || (header(event.headers, 'x-forwarded-for') || '').split(',')[0].trim() || 'unknown';
+  // Netlify sets x-nf-client-connection-ip itself; the first X-Forwarded-For value is client-controlled.
+  const ip = header(event.headers, 'x-nf-client-connection-ip') || 'unknown';
   const now = Date.now();
   const recent = (ipHits.get(ip) || []).filter(ts => now - ts < RATE_LIMIT_WINDOW_MS);
   if (recent.length >= RATE_LIMIT_MAX_PER_IP) return false;

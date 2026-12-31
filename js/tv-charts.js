@@ -1745,7 +1745,7 @@
     renderWatchlist();
     renderAlerts();
     refreshQuotes();
-    setInterval(() => { if (!root.hidden) refreshQuotes(); }, 15000);
+    setInterval(() => { if (!root.hidden && !document.hidden) refreshQuotes(); }, 15000);
     selectSymbol(state.symbol, state.symbolInfo.market);
   }
 

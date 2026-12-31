@@ -1,0 +1,6 @@
+Contact: mailto:iwsm.official.global@gmail.com
+Contact: tel:+918107911127
+Expires: 2027-12-31T00:00:00.000Z
+Preferred-Languages: en, hi
+Canonical: https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/.well-known/security.txt
+Policy: https://dragodev-ai.github.io/IWSM-Website-Options-Integrated/terms.html#contact

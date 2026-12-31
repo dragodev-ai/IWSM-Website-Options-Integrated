@@ -539,8 +539,16 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                 store.put(auto_sid, {'token': tok}, ttl)
                 return auto_sid, {'token': tok}
 
+    loopback_only = parsed.hostname in ('127.0.0.1', 'localhost')
+
     @app.middleware('http')
     async def security(req, call_next):
+        if loopback_only:
+            # DNS-rebinding guard: a local-only backend must only answer requests addressed to this computer.
+            host_name = (req.headers.get('host') or '').strip().lower()
+            host_name = host_name[1:host_name.find(']')] if host_name.startswith('[') else host_name.rsplit(':', 1)[0]
+            if host_name not in ('127.0.0.1', 'localhost', '::1'):
+                return JSONResponse({'detail': 'Host not allowed'}, 403)
         req_origin = req.headers.get('origin')
         if req.method == 'OPTIONS':
             if req_origin not in allowed_origins:

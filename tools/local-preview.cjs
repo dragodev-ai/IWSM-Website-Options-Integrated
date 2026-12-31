@@ -116,8 +116,17 @@ function applyLoopbackCors(req, res) {
   }
 }
 
+// DNS-rebinding guard: when bound to this computer only, answer only requests addressed to it.
+function isAllowedHost(req) {
+  if (process.env.IWSM_BIND_HOST === '0.0.0.0') return true;
+  let host = String(req.headers.host || '').trim().toLowerCase();
+  host = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.replace(/:\d+$/, '');
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+}
+
 const server = http.createServer(async (req, res) => {
   try {
+  if (!isAllowedHost(req)) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Host not allowed'); }
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/.netlify/functions/')) {
     applyLoopbackCors(req, res);
@@ -171,6 +180,9 @@ const server = http.createServer(async (req, res) => {
     else { try { res.end(); } catch {} }
   }
 });
-server.on('upgrade', (req, socket, head) => require('./heatmap-preview-proxy.cjs').wsProxy(req, socket, head));
+server.on('upgrade', (req, socket, head) => {
+  if (!isAllowedHost(req)) { socket.destroy(); return; }
+  require('./heatmap-preview-proxy.cjs').wsProxy(req, socket, head);
+});
 const bindHost = process.env.IWSM_BIND_HOST === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
 server.listen(4174, bindHost, () => console.log(`IWSM Strategy Lab: http://127.0.0.1:4174/strategy-builder.html (bound to ${bindHost})`));
