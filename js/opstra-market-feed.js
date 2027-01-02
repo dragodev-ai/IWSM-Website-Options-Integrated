@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
 
-  const CACHE_VER = '20261224-1m5y';
+  const CACHE_VER = '20270102-v2';
   const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -38,6 +38,7 @@
     'M&M': ['MAHINDRA AND MAHINDRA', 'MAHINDRA & MAHINDRA', 'MAHINDRA'],
     MARUTI: ['MARUTI SUZUKI', 'MARUTI'],
     TATAMOTORS: ['TATA MOTORS'],
+    TMPV: ['TATA MOTORS', 'TATAMOTORS', 'TATA MOTORS PASSENGER VEHICLES'],
     TATASTEEL: ['TATA STEEL'],
     TATAPOWER: ['TATA POWER'],
     SUNPHARMA: ['SUN PHARMACEUTICAL', 'SUN PHARMA'],
@@ -75,6 +76,8 @@
   let apiBase = '';
   let apiChecked = false;
   let apiConnected = false;
+  let brokerConnectedCache = null;
+  let brokerConnectedAt = 0;
   let instrumentsPromise = null;
   let expiriesCache = null;
   let fnoBundlePromise = null;
@@ -104,11 +107,17 @@
 
   function parseUserDate(raw) {
     const s = String(raw || '').trim();
+    let y = 0, mo = 0, da = 0;
     let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-    if (m) return s;
-    m = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(s);
-    if (m) return `${m[3]}-${m[2]}-${m[1]}`;
-    return '';
+    if (m) { y = +m[1]; mo = +m[2]; da = +m[3]; }
+    else {
+      m = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(s);
+      if (m) { da = +m[1]; mo = +m[2]; y = +m[3]; }
+    }
+    if (!y || y < 1970 || y > 2100 || mo < 1 || mo > 12 || da < 1 || da > 31) return '';
+    const dt = new Date(Date.UTC(y, mo - 1, da));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== da) return '';
+    return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
   }
 
   function isoToOpstraExpiry(iso) {
@@ -144,6 +153,7 @@
     return Math.round((Date.parse(toIso + 'T00:00:00Z') - Date.parse(fromIso + 'T00:00:00Z')) / 86400000);
   }
 
+  let lastDetectFailAt = 0;
   async function detectApiBase() {
     if (root.IWSMLiveSync?.probeBackend) {
       const res = await root.IWSMLiveSync.probeBackend(false);
@@ -152,11 +162,13 @@
       apiChecked = true;
       return apiBase;
     }
-    if (apiChecked) return apiBase;
-    apiChecked = true;
+    if (apiChecked && (apiConnected || Date.now() - lastDetectFailAt < 10000)) return apiBase;
     const h = root.location?.hostname || '';
     const isLocal = /^(127\.0\.0\.1|localhost)$/i.test(h);
-    if (!isLocal && root.location?.protocol !== 'file:') return '';
+    if (!isLocal && root.location?.protocol !== 'file:') {
+      apiChecked = true;
+      return '';
+    }
     const candidates = isLocal ? [''] : ['http://127.0.0.1:4174'];
     for (const c of candidates) {
       try {
@@ -164,11 +176,14 @@
         if (r.ok && (r.headers.get('content-type') || '').includes('application/json')) {
           apiBase = c;
           apiConnected = true;
+          apiChecked = true;
           return apiBase;
         }
       } catch {}
     }
     apiConnected = false;
+    apiChecked = true;
+    lastDetectFailAt = Date.now();
     return '';
   }
 
@@ -312,7 +327,7 @@
     const days = Math.max(0.05, dteDays);
     let iv = null;
     if (Number.isFinite(existingIv) && existingIv > 0) {
-      iv = existingIv > 3 ? existingIv / 100 : existingIv;
+      iv = existingIv > 1.5 ? existingIv / 100 : existingIv;
     } else if (Q && Number.isFinite(refPrice) && refPrice > 0 && Number.isFinite(ltp) && ltp > 0) {
       iv = Q.impliedVolatility(type, refPrice, strike, days, ltp, r, q);
       if ((iv === null || !Number.isFinite(iv) || iv <= 0) && !useFut) {
@@ -367,7 +382,7 @@
   }
 
   function extractBundleHistoryAndChains(bundle, sym) {
-    const entry = bundle?.symbols?.[sym];
+    const entry = bundle?.symbols?.[sym] || (sym === 'TATAMOTORS' ? bundle?.symbols?.TMPV : null);
     const dates = bundle?.dates || [];
     if (!entry || !dates.length) return null;
     const typeNames = ['CE', 'PE', 'FUT'];
@@ -516,10 +531,20 @@
     return Number(((belowOrEq / vals.length) * 100).toFixed(2));
   }
 
+  async function isBrokerConnected() {
+    if (brokerConnectedCache !== null && Date.now() - brokerConnectedAt < 45000) return brokerConnectedCache;
+    const st = await tryBackendJson('/api/aliceblue/auth/status');
+    brokerConnectedCache = Boolean(st?.connected);
+    brokerConnectedAt = Date.now();
+    return brokerConnectedCache;
+  }
+
   async function loadExpiryChain(snapshot, expiryIso, forceRefresh = false) {
     if (!snapshot || !expiryIso) return [];
     if (!forceRefresh && snapshot.chainsByExpiry[expiryIso]?.length) return snapshot.chainsByExpiry[expiryIso];
     const sym = snapshot.symbol, exch = snapshot.exchange;
+    if (exch === 'bse_fo' && !(await isBrokerConnected())) return snapshot.chainsByExpiry[expiryIso] || [];
+    if (snapshot.expiries?.length && !snapshot.expiries.includes(expiryIso)) return snapshot.chainsByExpiry[expiryIso] || [];
     const code = isoToBrokerCode(expiryIso);
     const liveSnap = await tryBackendJson('/api/aliceblue/snapshot?' + new URLSearchParams({ underlying: sym, expiry: code, exch }));
     if (liveSnap?.dataset?.contracts?.length) {
@@ -555,13 +580,16 @@
       expRes = await tryBackendJson('/api/aliceblue/expiries?' + new URLSearchParams({ underlying: sym, exch }));
       if (expRes?.expiries?.length) expiriesLiveCache.set(key, { at: nowMs, data: expRes });
     }
-    if (expRes?.expiries?.length) {
+    const canQueryLiveChain = exch === 'nse_fo' || (await isBrokerConnected());
+    if (expRes?.expiries?.length && canQueryLiveChain) {
       liveExps = [...new Set(expRes.expiries.map(brokerCodeToIso).filter(Boolean))].sort();
       const firstCode = expRes.expiries[0];
       const snapRes = await tryBackendJson('/api/aliceblue/snapshot?' + new URLSearchParams({ underlying: sym, expiry: firstCode, exch }));
       if (snapRes?.dataset) liveFrame = extractLatestFrameFromDataset(snapRes.dataset, sym);
       if (!liveFrame) {
-        const repRes = await tryBackendJson('/api/aliceblue/replay?' + new URLSearchParams({ underlying: sym, expiry: firstCode, exch }));
+        const endIso = todayIST();
+        const startDt = new Date(Date.parse(endIso + 'T00:00:00Z') - 4 * 86400000).toISOString().slice(0, 10);
+        const repRes = await tryBackendJson('/api/aliceblue/replay?' + new URLSearchParams({ underlying: sym, expiry: firstCode, start: startDt, end: endIso, exch }));
         if (repRes?.dataset) liveFrame = extractLatestFrameFromDataset(repRes.dataset, sym);
       }
       // Weekly expiries (e.g. NIFTY) carry no FUT contract — fetch live front-month monthly snapshot for real Futures Price
@@ -611,12 +639,30 @@
       }
     }
 
-    // Merge chains: preserve previously loaded future-expiry chains across 1s ticks, then layer fresher live/static frames on top!
-    const chainsByExpiry = { ...(cached?.chainsByExpiry || {}), ...(histInfo?.chainsByExpiry || {}) };
+    // Merge chains safely: NEVER overwrite fresher live/cached quotes with older archive quotes,
+    // and never mix stale snapshot dates with live trading frames!
     const primaryFrame = liveFrame || staticFrame;
+    const primaryDay = primaryFrame?.asOfDay || '';
     const isFreshLive = Boolean(liveFrame?.asOfDay && (!histInfo?.latestDay || liveFrame.asOfDay > histInfo.latestDay));
-    // Never let an older archive futures close override a live trading day's futures price!
-    const futuresByExpiry = isFreshLive ? { ...(cached?.futuresByExpiry || {}) } : { ...(cached?.futuresByExpiry || {}), ...(histInfo?.futuresByExpiry || {}) };
+    const isFreshStatic = Boolean(!liveFrame && staticFrame?.asOfDay && (!histInfo?.latestDay || staticFrame.asOfDay > histInfo.latestDay));
+    const canReuseCached = Boolean(cached && (!primaryDay || cached.asOfDay === primaryDay));
+    const chainsByExpiry = {};
+    if (!isFreshLive && !isFreshStatic && histInfo?.chainsByExpiry) {
+      Object.assign(chainsByExpiry, histInfo.chainsByExpiry);
+    } else if (histInfo?.chainsByExpiry) {
+      // Only borrow archive expiries that are NOT yet loaded in live/cached frames when same or adjacent session
+      for (const [expIso, rows] of Object.entries(histInfo.chainsByExpiry)) {
+        if (rows?.length && (!primaryDay || dteBetween(histInfo.latestDay, primaryDay) <= 1)) {
+          chainsByExpiry[expIso] = rows;
+        }
+      }
+    }
+    if (canReuseCached && cached?.chainsByExpiry) {
+      Object.assign(chainsByExpiry, cached.chainsByExpiry);
+    }
+    const futuresByExpiry = isFreshLive
+      ? (canReuseCached ? { ...(cached?.futuresByExpiry || {}) } : {})
+      : { ...(histInfo?.futuresByExpiry || {}), ...(canReuseCached ? (cached?.futuresByExpiry || {}) : {}) };
     if (primaryFrame) {
       for (const [expIso, rows] of Object.entries(primaryFrame.chainsByExpiry || {})) {
         if (rows?.length) chainsByExpiry[expIso] = rows;
@@ -626,12 +672,15 @@
 
     const asOf = primaryFrame?.asOf || (histInfo?.latestDay ? histInfo.latestDay + 'T15:30' : todayIST() + 'T15:30');
     const asOfDay = String(asOf).slice(0, 10);
-    const allExps = [...new Set([
+    const minActiveDay = todayIST();
+    const rawExps = [...new Set([
       ...Object.keys(chainsByExpiry),
       ...liveExps,
       ...(histInfo?.expiries || []),
-    ])].filter(e => e >= asOfDay).sort();
-    const expiries = allExps.length ? allExps : [...new Set(Object.keys(chainsByExpiry))].sort();
+    ])].sort();
+    const activeTodayExps = rawExps.filter(e => e >= minActiveDay);
+    const activeAsOfExps = rawExps.filter(e => e >= asOfDay);
+    const expiries = activeTodayExps.length ? activeTodayExps : (activeAsOfExps.length ? activeAsOfExps : [...new Set(Object.keys(chainsByExpiry))].sort());
 
     // Ensure spot, futures, lotSize are populated from verified data
     const spot = primaryFrame?.spot || histInfo?.spot || primaryFrame?.futures || histInfo?.futures || null;

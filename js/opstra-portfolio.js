@@ -27,10 +27,38 @@
   const moneySummary = x => {
     if (!Number.isFinite(x) || Math.abs(x) < 0.005) return '₹ 0';
     const sign = x > 0 ? '+' : '-';
-    const abs = Math.abs(x);
+    const abs = Math.round(Math.abs(x) * 100) / 100;
     const hasDec = Math.abs(abs - Math.round(abs)) >= 0.005;
-    return `₹ ${sign}${Number(abs.toFixed(2)).toLocaleString('en-US', { minimumFractionDigits: hasDec ? 1 : 0, maximumFractionDigits: 2 })}`;
+    return `₹ ${sign}${abs.toLocaleString('en-US', { minimumFractionDigits: hasDec ? 2 : 0, maximumFractionDigits: 2 })}`;
   };
+
+  function sanitizeNotesHtml(rawHtml) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(String(rawHtml || ''), 'text/html');
+    const ALLOWED = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'P', 'DIV', 'H2', 'H3', 'UL', 'OL', 'LI', 'HR']);
+    const DROP_SUBTREE = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META', 'BASE', 'IMG', 'VIDEO', 'AUDIO', 'SOURCE']);
+    function cleanNode(node) {
+      if (node.nodeType === 3) return document.createTextNode(node.nodeValue || '');
+      if (node.nodeType !== 1) return document.createDocumentFragment();
+      const tag = node.tagName.toUpperCase();
+      if (DROP_SUBTREE.has(tag)) {
+        return document.createDocumentFragment();
+      }
+      if (!ALLOWED.has(tag)) {
+        const frag = document.createDocumentFragment();
+        for (const ch of [...node.childNodes]) frag.appendChild(cleanNode(ch));
+        return frag;
+      }
+      const elOut = document.createElement(tag.toLowerCase());
+      for (const ch of [...node.childNodes]) elOut.appendChild(cleanNode(ch));
+      return elOut;
+    }
+    const out = document.createElement('div');
+    if (doc.body) {
+      for (const ch of [...doc.body.childNodes]) out.appendChild(cleanNode(ch));
+    }
+    return out.innerHTML.trim();
+  }
   const legPnlNum = x => {
     if (!Number.isFinite(x) || Math.abs(x) < 0.005) return '0.00';
     return (x > 0 ? '+' : '-') + Math.abs(x).toFixed(2);
@@ -213,8 +241,12 @@
 
     function computeLegMetrics(trade, leg) {
       const qty = leg.side * leg.lots * (leg.lotSize || trade.lotSize || 1);
-      const refExit = leg.closed ? (Number(leg.exit) || Number(leg.current) || Number(leg.entry) || 0) : (Number(leg.current) || Number(leg.entry) || 0);
+      const exitNum = Number(leg.exit);
+      const curNum = Number(leg.current);
       const entry = Number(leg.entry) || 0;
+      const refExit = leg.closed
+        ? (leg.exit !== undefined && leg.exit !== null && leg.exit !== '' && Number.isFinite(exitNum) ? exitNum : (Number.isFinite(curNum) ? curNum : entry))
+        : (leg.current !== undefined && leg.current !== null && Number.isFinite(curNum) ? curNum : entry);
       const pnl = (refExit - entry) * qty;
 
       let rawDelta = 0, rawGamma = 0, rawTheta = 0, rawVega = 0;
@@ -400,7 +432,9 @@
               const isBuy = leg.side > 0;
               const lPnlCls = st.pnl < -0.005 ? 'op-neg' : st.pnl > 0.005 ? 'op-pos' : 'op-neu';
               const lDotCls = leg.closed ? 'op-dot-closed' : 'op-dot-open';
-              const exitVal = leg.closed ? numTrim(leg.exit || leg.current || leg.entry, 2) : '0';
+              const exitVal = leg.closed
+                ? numTrim(leg.exit !== undefined && leg.exit !== null && Number.isFinite(Number(leg.exit)) ? Number(leg.exit) : (Number(leg.current) || 0), 2)
+                : '—';
               return `
                 <tr class="${leg.enabled === false ? 'op-leg-disabled' : ''}">
                   <td class="op-td-ticker">${esc(formatLegTicker(trade, leg))}</td>
@@ -574,7 +608,9 @@
       if (!trade) return;
       activeNotesTradeId = trade.id;
       el('notes-title').textContent = `Notes — ${trade.name}`;
-      el('notes-editor').innerHTML = trade.notes ? esc(trade.notes).replace(/\n/g, '<br>') : '';
+      el('notes-editor').innerHTML = trade.notes
+        ? (/<[a-z][\s\S]*>/i.test(trade.notes) ? sanitizeNotesHtml(trade.notes) : esc(trade.notes).replace(/\n/g, '<br>'))
+        : '';
       el('notes-backdrop').hidden = false;
       el('notes-editor').focus();
     }
@@ -649,6 +685,11 @@
 
     const arBox = el('auto-refresh');
     if (arBox) arBox.checked = autoRefresh;
+    root.addEventListener('iwsm:live-sync-toggled', ev => {
+      const nextEn = Boolean(ev?.detail?.enabled);
+      autoRefresh = nextEn;
+      if (arBox) arBox.checked = nextEn;
+    });
     if (arBox) arBox.onchange = e => {
       autoRefresh = e.target.checked;
       clearInterval(autoRefreshTimer);
@@ -664,6 +705,9 @@
         }
         toast('Auto-Refresh enabled (every 1s).');
       } else {
+        if (root.IWSMLiveSync?.setEnabled) {
+          root.IWSMLiveSync.setEnabled(false);
+        }
         toast('Auto-Refresh paused.');
       }
     };
@@ -886,7 +930,9 @@
     el('notes-cancel').onclick = closeNotesModal;
     el('notes-save').onclick = () => {
       if (activeNotesTradeId) {
-        Store.updateNotes(activeNotesTradeId, (el('notes-editor').innerText || '').trim());
+        const ed = el('notes-editor');
+        const plain = (ed.innerText || '').trim();
+        Store.updateNotes(activeNotesTradeId, plain ? sanitizeNotesHtml(ed.innerHTML) : '');
         toast('Notes saved.');
       }
       closeNotesModal();
@@ -909,12 +955,18 @@
     };
     el('confirm-backdrop').onclick = e => { if (e.target === el('confirm-backdrop')) closeConfirmModal(); };
 
-    // Close open bulk dropdowns on outside click
+    // Close open bulk dropdowns & modals on outside click / Escape
     document.addEventListener('click', e => {
       if (openMenu && !el('bulk-bar')?.contains(e.target)) {
         openMenu = null;
         renderBulkBar();
       }
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (el('confirm-backdrop') && !el('confirm-backdrop').hidden) { closeConfirmModal(); return; }
+      if (el('notes-backdrop') && !el('notes-backdrop').hidden) { closeNotesModal(); return; }
+      if (openMenu) { openMenu = null; renderBulkBar(); }
     });
 
     // React whenever Builder saves or another tab updates portfolio

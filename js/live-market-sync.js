@@ -74,7 +74,6 @@
           const clean = sanitizeApiUrl(raw);
           if (clean && /^(127\.0\.0\.1|localhost)$/i.test(new URL(clean).hostname)) {
             customApiBase = clean;
-            root.localStorage.setItem(STORAGE_API_KEY, clean);
           } else if (clean) {
             pendingUrlApiBase = clean;
           }
@@ -112,20 +111,26 @@
     const clean = base === '' ? '' : sanitizeApiUrl(base);
     if (base !== '' && !clean) return { ok: false, error: 'Enter a valid http:// or https:// URL.' };
     const t0 = performance.now();
-    for (const path of ['/api/aliceblue/health', '/api/heatmap/status']) {
-      try {
-        const r = await fetch(clean + path, {
-          credentials: clean ? 'omit' : 'same-origin',
-          signal: AbortSignal.timeout(4500),
-          cache: 'no-store',
-        });
-        const ct = (r.headers.get('content-type') || '').toLowerCase();
-        if (r.ok && ct.includes('application/json')) {
-          return { ok: true, latencyMs: Math.round(performance.now() - t0), path };
-        }
-      } catch {}
+    const paths = ['/api/aliceblue/health', '/api/heatmap/status'];
+    try {
+      const winner = await Promise.any(
+        paths.map(async path => {
+          const r = await fetch(clean + path, {
+            credentials: clean ? 'omit' : 'same-origin',
+            signal: AbortSignal.timeout(2500),
+            cache: 'no-store',
+          });
+          const ct = (r.headers.get('content-type') || '').toLowerCase();
+          if (r.ok && ct.includes('application/json')) {
+            return { ok: true, latencyMs: Math.round(performance.now() - t0), path };
+          }
+          throw new Error('non-json');
+        })
+      );
+      return winner;
+    } catch {
+      return { ok: false, error: 'Could not reach /api/aliceblue/health or /api/heatmap/status (check server & CORS).' };
     }
-    return { ok: false, error: 'Could not reach /api/aliceblue/health or /api/heatmap/status (check server & CORS).' };
   }
 
   async function probeBackend(force = false) {
@@ -136,8 +141,9 @@
       if (customApiBase) candidates.push(customApiBase);
       if (isLocalHost()) candidates.push('');
       else if (isFileProto()) candidates.push('http://127.0.0.1:4174', 'http://localhost:4174');
-      else if (isGithubPages()) candidates.push('http://127.0.0.1:4174', 'http://localhost:4174');
-      else candidates.push('');
+      else if (isGithubPages()) {
+        if (!customApiBase) candidates.push('http://127.0.0.1:4174');
+      } else candidates.push('');
 
       for (const cand of candidates) {
         const res = await testEndpoint(cand);
@@ -148,6 +154,9 @@
           consecutiveErrors = 0;
           lastLatencyMs = res.latencyMs;
           lastSource = cand ? new URL(cand).host : 'Live Exchange Backend';
+          if (cand && cand === customApiBase) {
+            try { root.localStorage.setItem(STORAGE_API_KEY, cand); } catch {}
+          }
           renderBar();
           notifyApiChange();
           return { connected: true, apiBase: resolvedApiBase };
@@ -155,7 +164,7 @@
       }
       backendConnected = false;
       backendProbed = true;
-      resolvedApiBase = customApiBase || '';
+      resolvedApiBase = '';
       if (!lastQuoteStamp) lastSource = DEFAULT_SNAPSHOT_LABEL;
       renderBar();
       return { connected: false, apiBase: resolvedApiBase };
@@ -174,9 +183,10 @@
   }
 
   async function setApiBase(rawUrl) {
-    const clean = sanitizeApiUrl(rawUrl);
-    if (!clean) {
+    const trimmed = String(rawUrl ?? '').trim();
+    if (!trimmed) {
       customApiBase = '';
+      pendingUrlApiBase = '';
       resolvedApiBase = '';
       backendConnected = false;
       backendProbed = false;
@@ -185,11 +195,16 @@
       notifyApiChange();
       return { ok: true, cleared: true, connected: backendConnected };
     }
+    const clean = sanitizeApiUrl(trimmed);
+    if (!clean) {
+      return { ok: false, error: 'Enter a valid http:// or https:// backend URL.' };
+    }
     const check = await testEndpoint(clean);
     if (!check.ok) {
       return { ok: false, error: check.error };
     }
     customApiBase = clean;
+    pendingUrlApiBase = '';
     resolvedApiBase = clean;
     backendConnected = true;
     backendProbed = true;
@@ -240,16 +255,21 @@
     setTimeout(() => pill.classList.remove('is-ticking'), 220);
   }
 
+  let reprobeFails = 0;
   async function runTick(manual = false) {
     const now = Date.now();
     if (!manual) {
       if (!enabled || document.hidden) return;
       if (now < nextAllowedTickAt) return;
       if (!backendConnected) {
-        // Re-probe local/custom live backend every 10s so starting the live server upgrades automatically
-        if (backendProbed && now - lastSyncWallMs > 10000) {
+        // Bounded exponential backoff when offline so simulated-offline/local stopped servers never spam console errors
+        const reprobeDelay = 10000 * Math.pow(2, Math.min(3, reprobeFails));
+        if (backendProbed && reprobeFails < 3 && (isLocalHost() || isFileProto() || Boolean(customApiBase)) && now - lastSyncWallMs > reprobeDelay) {
           lastSyncWallMs = now;
-          probeBackend(true);
+          probeBackend(true).then(res => {
+            if (res?.connected) reprobeFails = 0;
+            else reprobeFails++;
+          }).catch(() => { reprobeFails++; });
         }
         return;
       }
@@ -301,8 +321,10 @@
   }
 
   async function refreshNow(manual = true) {
+    if (manual) reprobeFails = 0;
     if (!backendConnected) {
-      await probeBackend(true);
+      const res = await probeBackend(true);
+      if (res?.connected) reprobeFails = 0;
     }
     return runTick(manual);
   }
@@ -316,6 +338,7 @@
       runTick(false);
     }
     renderBar();
+    try { root.dispatchEvent(new CustomEvent('iwsm:live-sync-toggled', { detail: { enabled } })); } catch {}
   }
 
   function esc(s) {
@@ -383,10 +406,16 @@
       if (settingsBtn) settingsBtn.setAttribute('aria-expanded', String(popoverOpen));
       if (popoverOpen) {
         const inp = document.getElementById('ils-api-input');
+        const msg = document.getElementById('ils-pop-msg');
         if (inp) inp.value = customApiBase || pendingUrlApiBase || '';
-        if (!customApiBase && pendingUrlApiBase) {
-          const msg = document.getElementById('ils-pop-msg');
-          if (msg) { msg.className = 'ils-pop-msg'; msg.textContent = 'A link suggested this data server. Click Save only if you trust it.'; }
+        if (msg) {
+          if (!customApiBase && pendingUrlApiBase) {
+            msg.className = 'ils-pop-msg';
+            msg.textContent = 'A link suggested this data server. Click Connect only if you trust it.';
+          } else {
+            msg.className = 'ils-pop-msg';
+            msg.textContent = '';
+          }
         }
         renderBar();
       }
@@ -407,9 +436,9 @@
       if (msg) { msg.className = 'ils-pop-msg'; msg.textContent = 'Testing connection…'; }
       const res = await setApiBase(val);
       if (msg) {
-        if (res.ok) {
+        if (res.ok && !res.cleared) {
           msg.className = 'ils-pop-msg ok';
-          msg.textContent = `Connected in ${res.latencyMs}ms — live 1s sync active.`;
+          msg.textContent = `Connected in ${res.latencyMs ?? 0}ms — live 1s sync active.`;
         } else {
           msg.className = 'ils-pop-msg err';
           msg.textContent = res.error || 'Connection failed.';

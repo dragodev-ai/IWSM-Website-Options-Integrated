@@ -25,9 +25,9 @@
     'Iron Butterfly (Debit)': 'Long Iron Fly',
   };
   const REF_ORDER = {
-    Bullish: ['Long Call', 'Short Put', 'Bull Call Spread', 'Bull Put Spread', 'Call Ratio Back Spread', 'Long Synthetic', 'Range Forward', 'Bullish Butterfly', 'Bullish Condor'],
-    Bearish: ['Short Call', 'Long Put', 'Bear Call Spread', 'Bear Put Spread', 'Put Ratio Back Spread', 'Short Synthetic', 'Risk Reversal', 'Bearish Butterfly', 'Bearish Condor'],
-    Neutral: ['Long Straddle', 'Short Straddle', 'Long Strangle', 'Short Strangle', 'Jade Lizard', 'Reverse Jade Lizard', 'Call Ratio Spread', 'Put Ratio Spread', 'Batman strategy', 'Long Iron Fly', 'Short Iron Fly', 'Double Fly', 'Long Iron Condor', 'Short Iron Condor', 'Double Condor', 'Call Calendar', 'Put Calendar', 'Diagonal Calendar', 'Call Butterfly', 'Put Butterfly'],
+    Bullish: ['Long Future', 'Long Call', 'Short Put', 'Bull Call Spread', 'Bull Put Spread', 'Call Ratio Back Spread', 'Long Synthetic', 'Range Forward', 'Bullish Butterfly', 'Bullish Condor'],
+    Bearish: ['Short Future', 'Short Call', 'Long Put', 'Bear Call Spread', 'Bear Put Spread', 'Put Ratio Back Spread', 'Short Synthetic', 'Risk Reversal', 'Bearish Butterfly', 'Bearish Condor'],
+    Neutral: ['Long Straddle', 'Short Straddle', 'Long Strangle', 'Short Strangle', 'Jade Lizard', 'Reverse Jade Lizard', 'Call Ratio Spread', 'Put Ratio Spread', 'Batman Strategy', 'Long Iron Fly', 'Short Iron Fly', 'Double Fly', 'Long Iron Condor', 'Short Iron Condor', 'Double Condor', 'Call Calendar', 'Put Calendar', 'Diagonal Calendar', 'Call Butterfly', 'Put Butterfly'],
   };
 
   const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -47,9 +47,39 @@
   }
 
   function addDaysIso(iso, n) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return F.todayIST();
     const dt = new Date(iso + 'T00:00:00Z');
-    dt.setUTCDate(dt.getUTCDate() + n);
+    if (Number.isNaN(dt.getTime())) return F.todayIST();
+    dt.setUTCDate(dt.getUTCDate() + (Number(n) || 0));
     return dt.toISOString().slice(0, 10);
+  }
+
+  function sanitizeNotesHtml(rawHtml) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(String(rawHtml || ''), 'text/html');
+    const ALLOWED = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'P', 'DIV', 'H2', 'H3', 'UL', 'OL', 'LI', 'HR']);
+    const DROP_SUBTREE = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META', 'BASE', 'IMG', 'VIDEO', 'AUDIO', 'SOURCE']);
+    function cleanNode(node) {
+      if (node.nodeType === 3) return document.createTextNode(node.nodeValue || '');
+      if (node.nodeType !== 1) return document.createDocumentFragment();
+      const tag = node.tagName.toUpperCase();
+      if (DROP_SUBTREE.has(tag)) {
+        return document.createDocumentFragment();
+      }
+      if (!ALLOWED.has(tag)) {
+        const frag = document.createDocumentFragment();
+        for (const ch of [...node.childNodes]) frag.appendChild(cleanNode(ch));
+        return frag;
+      }
+      const elOut = document.createElement(tag.toLowerCase());
+      for (const ch of [...node.childNodes]) elOut.appendChild(cleanNode(ch));
+      return elOut;
+    }
+    const out = document.createElement('div');
+    if (doc.body) {
+      for (const ch of [...doc.body.childNodes]) out.appendChild(cleanNode(ch));
+    }
+    return out.innerHTML.trim();
   }
 
   // Exact mini payoff SVG for strategy cards (supports Calendar/Diagonal spreads!)
@@ -320,7 +350,7 @@
                 <tr><td>Max. RR Ratio</td><td id="ob-m-rr">—</td></tr>
                 <tr><td>Breakevens</td><td id="ob-m-be">—</td></tr>
                 <tr><td>Total PNL</td><td id="ob-m-pnl">—</td></tr>
-                <tr><td>Net Credit</td><td id="ob-m-credit">—</td></tr>
+                <tr><td id="ob-m-credit-lbl">Net Credit</td><td id="ob-m-credit">—</td></tr>
                 <tr><td>Estimated Margin/Premium</td><td id="ob-m-margin">—</td></tr>
               </tbody>
             </table>
@@ -555,7 +585,12 @@
 
     function legTheoValueAt(leg, spotPx, daysElapsed = 0, ivShift = 0) {
       if (leg.closed) return leg.exit;
-      if (leg.type === 'FUT') return spotPx;
+      if (leg.type === 'FUT') {
+        const baseRef = getBaseRefPrice();
+        const curFut = (leg.current > 0 ? leg.current : (snap?.futuresByExpiry?.[leg.expiry] || snap?.futures || baseRef));
+        const carry = basis === 'spot' && baseRef > 0 && curFut > 0 ? (curFut - baseRef) : 0;
+        return Math.max(0.05, spotPx + carry);
+      }
       const asOf = snap?.asOfDay || F.todayIST();
       const remDays = Math.max(0, F.dteBetween(asOf, leg.expiry) - daysElapsed);
       const baseIv = Number.isFinite(leg.iv) && leg.iv > 0 ? leg.iv : (snap?.atmIv || 15);
@@ -589,31 +624,50 @@
 
     function estimateMargin(activeLegs, refPrice) {
       if (!activeLegs.length || !(refPrice > 0)) return 0;
+      const openLegs = activeLegs.filter(l => !l.closed);
+      if (!openLegs.length) return 0;
       let longOptPrem = 0;
-      let shortNotional = 0;
-      let futNotional = 0;
-      let hasLongHedgeCE = false, hasLongHedgePE = false;
-      for (const l of activeLegs) {
-        if (l.closed) continue;
+      let futMargin = 0;
+      let shortOptMargin = 0;
+      const creditReceived = openLegs.reduce((s, l) => s + (l.type !== 'FUT' && l.side === -1 ? l.lots * l.lotSize * l.entry : 0), 0);
+
+      for (const l of openLegs) {
         const units = l.lots * l.lotSize;
-        if (l.type === 'FUT') {
-          futNotional += units * refPrice;
-        } else if (l.side === 1) {
-          longOptPrem += units * l.entry;
-          if (l.type === 'CE') hasLongHedgeCE = true;
-          if (l.type === 'PE') hasLongHedgePE = true;
-        } else {
-          shortNotional += units * refPrice;
+        if (l.type === 'FUT') futMargin += units * refPrice * 0.14;
+        else if (l.side === 1) longOptPrem += units * l.entry;
+      }
+
+      // Compute hedged vs naked short option margin separately per side (CE / PE)
+      let hasShortCE = false, hasShortPE = false;
+      let ceMargin = 0, peMargin = 0;
+      for (const optType of ['CE', 'PE']) {
+        const shorts = openLegs.filter(l => l.type === optType && l.side === -1);
+        const longs = openLegs.filter(l => l.type === optType && l.side === 1);
+        if (!shorts.length) continue;
+        if (optType === 'CE') hasShortCE = true; else hasShortPE = true;
+        const shortUnits = shorts.reduce((s, l) => s + l.lots * l.lotSize, 0);
+        const longUnits = longs.reduce((s, l) => s + l.lots * l.lotSize, 0);
+        const hedgedUnits = Math.min(shortUnits, longUnits);
+        const nakedUnits = Math.max(0, shortUnits - hedgedUnits);
+        let sideM = nakedUnits * refPrice * 0.135;
+        if (hedgedUnits > 0) {
+          const avgShortK = shorts.reduce((s, l) => s + l.strike * l.lots * l.lotSize, 0) / shortUnits;
+          const avgLongK = longs.reduce((s, l) => s + l.strike * l.lots * l.lotSize, 0) / longUnits;
+          const spreadWidth = Math.abs(avgLongK - avgShortK);
+          // Defined-risk spread margin is bounded by spread width (+ ~1.5% exposure buffer)
+          const spreadRisk = spreadWidth > 0 ? hedgedUnits * spreadWidth + hedgedUnits * refPrice * 0.015 : hedgedUnits * refPrice * 0.035;
+          sideM += Math.min(hedgedUnits * refPrice * 0.135, spreadRisk);
         }
+        if (optType === 'CE') ceMargin = sideM; else peMargin = sideM;
       }
-      // Realistic NSE SPAN+Exposure estimate (~14% futures, ~13.5% naked short opt, ~60% hedge benefit when hedged!)
-      let shortMargin = shortNotional * 0.135;
-      if (shortMargin > 0 && (hasLongHedgeCE || hasLongHedgePE)) {
-        shortMargin = shortMargin * 0.32;
+
+      // Iron Condor / Strangle / Iron Fly: market can breach only ONE side at expiry (NSE SPAN cross-side offset)
+      if (hasShortCE && hasShortPE) {
+        shortOptMargin = Math.max(ceMargin, peMargin) + Math.min(ceMargin, peMargin) * 0.25;
+      } else {
+        shortOptMargin = ceMargin + peMargin;
       }
-      const futMargin = futNotional * 0.14;
-      const creditReceived = activeLegs.reduce((s, l) => s + (!l.closed && l.type !== 'FUT' && l.side === -1 ? l.lots * l.lotSize * l.entry : 0), 0);
-      return Math.max(longOptPrem, Math.round(longOptPrem + futMargin + Math.max(0, shortMargin - creditReceived * 0.5)));
+      return Math.max(longOptPrem, Math.round(longOptPrem + futMargin + Math.max(0, shortOptMargin - creditReceived * 0.35)));
     }
 
     function computeBuilderAnalytics() {
@@ -700,10 +754,12 @@
           pop = Math.max(0, Math.min(100, pSum * 100));
         }
       } else {
-        // Mixed expiry (Calendar / Diagonal) -> compute cleanly from curve
+        // Mixed expiry (Calendar / Diagonal / FUT + OPT) -> compute from curve AND check asymptotic slopes
         const expYs = curve.map(c => c.expiry);
-        maxProfit = Math.max(...expYs);
-        maxLoss = Math.max(0, -Math.min(...expYs));
+        const rightSlope = openEnabled.reduce((s, l) => s + (l.type === 'PE' ? 0 : l.side * l.lots * l.lotSize), 0);
+        maxProfit = rightSlope > 1e-6 ? Infinity : Math.max(...expYs);
+        const minY = rightSlope < -1e-6 ? -Infinity : Math.min(...expYs);
+        maxLoss = minY === -Infinity ? Infinity : Math.max(0, -minY);
         for (let i = 1; i < curve.length; i++) {
           if (curve[i - 1].expiry * curve[i].expiry < 0) {
             const t = -curve[i - 1].expiry / (curve[i].expiry - curve[i - 1].expiry);
@@ -712,13 +768,14 @@
         }
         const T = Math.max(0, horizonDte - elapsed) / 365;
         if (T > 0 && atmIvDec > 0) {
-          const mu = Math.log(refShifted) + (0.065 - atmIvDec * atmIvDec / 2) * T;
+          const r = 0.065, q = basis === 'future' ? r : 0;
+          const mu = Math.log(refShifted) + (r - q - atmIvDec * atmIvDec / 2) * T;
           const dist = x => x <= 0 ? 0 : x === Infinity ? 1 : E.cdf((Math.log(x) - mu) / (atmIvDec * Math.sqrt(T)));
           const cuts = [0, ...breaks, Infinity];
           let pSum = 0;
           for (let i = 1; i < cuts.length; i++) {
             const a = cuts[i - 1], b = cuts[i];
-            const mid = b === Infinity ? a * 1.15 : (a + b) / 2;
+            const mid = b === Infinity ? Math.max(a * 1.15, a + refShifted * 0.2) : (a + b) / 2;
             if (evalExpiryPnl(mid) > 1e-4) pSum += dist(b) - dist(a);
           }
           pop = Math.max(0, Math.min(100, pSum * 100));
@@ -731,7 +788,7 @@
         ? evalCurrentPnl(refShifted)
         : enabledLegs.reduce((sum, l) => sum + legCurrentPnl(l), 0);
 
-      // Net Credit (Opstra displays positive credit received, or ₹ 0 for debit spreads)
+      // Net Credit / Net Debit
       const rawCredit = enabledLegs.reduce((s, l) => s + (l.type === 'FUT' ? 0 : -l.side * l.lots * l.lotSize * l.entry), 0);
       const netCredit = rawCredit > 0 ? rawCredit : 0;
       const estMargin = estimateMargin(enabledLegs, refBase);
@@ -784,6 +841,7 @@
         breaks,
         totalPnl,
         closedPnl,
+        rawCredit,
         netCredit,
         estMargin,
         greekRows,
@@ -812,7 +870,7 @@
       const maxCalDate = getMaxCalendarDate();
       const activeExp = legs.length ? getEarliestActiveExpiry() : (el('expiry')?.value || chainExpiry || snap?.defaultExpiry || '');
       const selIso = payoffDate || asOf;
-      const baseYr = Number(asOf.slice(0, 4)) || 2026;
+      const baseYr = Number(asOf.slice(0, 4)) || Number(F.todayIST().slice(0, 4));
       const maxYr = Number(maxCalDate.slice(0, 4)) || (baseYr + 5);
 
       let title = MONTH_NAMES_FULL[month] + ' ' + year;
@@ -872,18 +930,20 @@
 
     function openCal() {
       if (activeCal) { closeCal(); return; }
-      const refIso = payoffDate || snap?.asOfDay || F.todayIST();
+      const asOf = snap?.asOfDay || F.todayIST();
+      const refIso = payoffDate || asOf;
       const [y, m] = refIso.split('-').map(Number);
-      activeCal = { year: y || 2026, month: (m || 12) - 1, mode: 'days' };
+      activeCal = { year: y || Number(asOf.slice(0, 4)), month: (m || Number(asOf.slice(5, 7))) - 1, mode: 'days' };
       el('payoff-date').setAttribute('aria-expanded', 'true');
       renderCal();
     }
 
     function applyPayoffDate(nextIso) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextIso)) return;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextIso)) { renderAll(); return; }
       const asOf = snap?.asOfDay || F.todayIST();
       if (nextIso < asOf) {
         showToast('Past dates belong in Options Simulator — Builder evaluates Today and future dates (' + F.isoToDDMMYYYY(asOf) + ' onward).', true);
+        renderAll();
         return;
       }
       payoffDate = nextIso;
@@ -983,7 +1043,7 @@
         expiry: extra > 0 ? nextExp : exp,
         strike: type === 'FUT' ? 0 : pickNearestStrike(strikes, atm + offset * step),
       }))).map(spec => {
-        const useChain = snap.chainsByExpiry[spec.expiry] || chain;
+        const useChain = snap.chainsByExpiry[spec.expiry] || (spec.expiry === exp ? chain : []);
         const row = useChain.find(r => r.strike === spec.strike);
         const sideObj = spec.type === 'CE' ? row?.ce : spec.type === 'PE' ? row?.pe : null;
         let px = spec.type === 'FUT' ? (snap.futuresByExpiry?.[spec.expiry] || snap.futures || refPx) : (sideObj?.ltp || 0);
@@ -1017,7 +1077,7 @@
       } else {
         legs.push(...built);
       }
-      payoffDate = getEarliestActiveExpiry() || snap.asOfDay;
+      payoffDate = snap.asOfDay;
       nextNDays = 0;
       spotShiftPct = 0;
       ivShiftPp = 0;
@@ -1076,6 +1136,7 @@
               </div>
             </div>
           </div>
+          <div class="ob-tpl-cfg-err" id="ob-tpl-cfg-err" role="alert" hidden style="color:#dc2626;font-size:0.8rem;font-weight:600;margin:8px 0 4px;"></div>
           <div class="ob-modal-foot">
             <button type="button" class="ob-btn-outline" data-close-m="1">CANCEL</button>
             <button type="submit" class="ob-btn-primary">ADD STRATEGY</button>
@@ -1084,6 +1145,8 @@
       `);
       const form = dom.querySelector('form');
       form.elements.expiry.onchange = async () => {
+        const errBox = form.querySelector('#ob-tpl-cfg-err');
+        if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
         const nextChosen = form.elements.expiry.value;
         await F.loadExpiryChain(snap, nextChosen);
         const nextChain = snap.chainsByExpiry[nextChosen] || [];
@@ -1106,9 +1169,18 @@
       form.onsubmit = async e => {
         e.preventDefault();
         const chosenExp = form.elements.expiry.value;
+        const needsBackExp = tpl.legs.some(l => (l[4] || 0) > 0);
+        const nextE = snap.expiries.find(x => x > chosenExp) || '';
+        if (needsBackExp && !nextE) {
+          const msgTxt = 'Select an earlier front expiry — Calendar/Diagonal spreads require a later expiry for the back leg.';
+          const errBox = form.querySelector('#ob-tpl-cfg-err');
+          if (errBox) { errBox.textContent = msgTxt; errBox.hidden = false; }
+          showToast(msgTxt, true);
+          return;
+        }
         await F.loadExpiryChain(snap, chosenExp);
+        if (needsBackExp && nextE) await F.loadExpiryChain(snap, nextE);
         const mult = Math.max(1, +form.elements.mult.value || 1);
-        const nextE = snap.expiries.find(x => x > chosenExp) || chosenExp;
         const specs = [...form.querySelectorAll('.ob-tpl-cfg-row')].map((row, idx) => {
           const type = row.dataset.cfgType;
           const extra = +row.dataset.cfgExtra || 0;
@@ -1138,10 +1210,11 @@
 
       const expSel = el('expiry');
       const prevExp = selectedManualExpiry || expSel.value;
-      const list = snap.expiries || [];
+      const futExps = Object.keys(snap.futuresByExpiry || {}).filter(e => snap.futuresByExpiry[e] > 0).sort();
+      const list = isOpt ? (snap.expiries || []) : (futExps.length ? futExps : (snap.expiries || []).slice(0, 3));
       expSel.innerHTML = list.map(e => `<option value="${esc(e)}">${esc(F.isoToOpstraExpiry(e))}</option>`).join('');
       const canKeepPrev = preserveStrike && list.includes(prevExp) && (snap.chainsByExpiry[prevExp]?.length > 0 || !isOpt || prevExp === selectedManualExpiry);
-      const chosenExp = canKeepPrev ? prevExp : (snap.defaultExpiry || list[0] || '');
+      const chosenExp = canKeepPrev ? prevExp : (isOpt ? (snap.defaultExpiry || list[0] || '') : (list[0] || ''));
       if (chosenExp) {
         expSel.value = chosenExp;
         selectedManualExpiry = chosenExp;
@@ -1248,7 +1321,7 @@
       const cutoffDays = { '1m': 31, '3m': 92, '6m': 185, ytd: 365, '1y': 366, all: 9999 }[futuresZoom] || 9999;
       const minDate = futuresZoom === 'ytd' ? latestIso.slice(0, 4) + '-01-01' : (cutoffDays < 9999 ? addDaysIso(latestIso, -cutoffDays) : '');
       const sliced = minDate ? hist.filter(p => p.date >= minDate) : hist;
-      const pts = sliced.length ? sliced : hist;
+      const pts = sliced.length >= 2 ? sliced : (futuresZoom === 'ytd' ? hist.slice(-15) : (sliced.length ? sliced : hist));
 
       container.innerHTML = `
         <div class="ob-fut-chart-bar">
@@ -1353,7 +1426,7 @@
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <label class="ob-underline-field"><input type="text" value="${trimZero(leg.entry, 2)}" readonly><span>ENTRY PRICE</span></label>
             <label class="ob-underline-field"><input type="text" value="${leg.lots}" readonly><span>CURRENT NO. OF LOTS</span></label>
-            <label class="ob-underline-field"><input type="number" name="exitPrice" step="0.05" min="0" value="${Number.isFinite(leg.current) ? leg.current : leg.entry}" required><span>EXIT PRICE</span></label>
+            <label class="ob-underline-field"><input type="number" name="exitPrice" step="0.01" min="0" value="${Number.isFinite(leg.current) ? leg.current : leg.entry}" required><span>EXIT PRICE</span></label>
             <div class="ob-qty-wrap" style="flex-direction:column;align-items:flex-start;gap:4px;">
               <span class="ob-qty-lbl">NO. OF LOTS TO EXIT</span>
               <div class="ob-stepper">
@@ -1407,7 +1480,7 @@
       const dom = openModal(title, `
         <form class="ob-edit-form">
           <label class="ob-underline-field">
-            <input type="number" name="val" step="${isPrice ? '0.05' : '0.1'}" min="0" value="${val}" required autofocus>
+            <input type="number" name="val" step="${isPrice ? '0.01' : '0.1'}" min="0" value="${val}" required autofocus>
             <span>${isPrice ? 'Enter Entry Price (₹)' : 'Enter Implied Volatility (%)'}</span>
           </label>
           <div class="ob-edit-foot">
@@ -1439,7 +1512,10 @@
 
     // === Edit Position Modal (Exact Opstra Layout: step_45_shot_1_edit_position_modal.png) ===
     function openEditLegModal(leg) {
-      const exps = snap?.expiries?.length ? snap.expiries : [leg.expiry];
+      const futExps = Object.keys(snap?.futuresByExpiry || {}).filter(e => snap.futuresByExpiry[e] > 0).sort();
+      const exps = leg.type === 'FUT'
+        ? (futExps.length ? [...new Set([...futExps, leg.expiry])].sort() : [leg.expiry])
+        : (snap?.expiries?.length ? snap.expiries : [leg.expiry]);
       const curExp = exps.includes(leg.expiry) ? leg.expiry : exps[0];
       const chain = snap?.chainsByExpiry?.[curExp] || [];
       const strikes = chain.length ? chain.map(r => r.strike) : [leg.strike];
@@ -1474,12 +1550,12 @@
             </div>
           </div>
           <label class="ob-underline-field">
-            <input type="number" name="entry" step="0.05" min="0" value="${leg.entry}" required>
+            <input type="number" name="entry" step="0.01" min="0" value="${leg.entry}" required>
             <span>${leg.type === 'FUT' ? 'Modify Futures Entry Price' : 'Modify Options Entry Price'}</span>
           </label>
           <label class="ob-underline-field">
-            <input type="number" name="exit" step="0.05" min="0" value="${leg.exit || 0}">
-            <span>Enter Exit Price (0 = Open)</span>
+            <input type="number" name="exit" step="0.01" min="0" value="${leg.closed ? leg.exit : ''}" placeholder="Leave empty to stay open">
+            <span>Enter Exit Price (Blank = Open)</span>
           </label>
           <div class="ob-edit-foot">
             <button type="button" class="ob-btn-text" data-close-m="1">CLOSE</button>
@@ -1489,22 +1565,39 @@
         </form>
       `);
       const form = dom.querySelector('form');
+      const syncEditEntryFromChain = () => {
+        const expVal = form.elements.expiry.value;
+        if (leg.type === 'FUT') {
+          const fPx = snap?.futuresByExpiry?.[expVal] || snap?.futures;
+          if (fPx > 0) form.elements.entry.value = Number(fPx.toFixed(2));
+          return;
+        }
+        const kVal = +form.elements.strike.value;
+        const tVal = form.elements.type.value;
+        const row = (snap?.chainsByExpiry?.[expVal] || []).find(r => r.strike === kVal);
+        const sObj = tVal === 'CE' ? row?.ce : row?.pe;
+        if (sObj?.ltp > 0) form.elements.entry.value = Number(sObj.ltp.toFixed(2));
+      };
       form.elements.expiry.onchange = async () => {
+        const errBox = form.querySelector('#ob-tpl-cfg-err');
+        if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
         const nextChosen = form.elements.expiry.value;
+        if (leg.type === 'FUT') {
+          syncEditEntryFromChain();
+          return;
+        }
         await F.loadExpiryChain(snap, nextChosen);
         const nextChain = snap.chainsByExpiry[nextChosen] || [];
         const nextStrikes = nextChain.map(r => r.strike);
         if (!nextStrikes.length) return;
-        const nextStep = nextStrikes.length >= 2 ? Math.min(...nextStrikes.slice(1).map((k, i) => k - nextStrikes[i]).filter(d => d > 0)) : 50;
-        const nextAtm = pickNearestStrike(nextStrikes, snap.spot || snap.futures || refPx);
-        tpl.legs.forEach(([, type, offset = 0], idx) => {
-          if (type === 'FUT') return;
-          const sel = form.elements['strike_' + idx];
-          if (!sel) return;
-          const defK = pickNearestStrike(nextStrikes, nextAtm + offset * nextStep);
-          sel.innerHTML = nextStrikes.map(k => `<option value="${k}" ${k === defK ? 'selected' : ''}>${k} ${type}</option>`).join('');
-        });
+        const curK = +form.elements.strike.value || leg.strike;
+        const pickedK = nextStrikes.includes(curK) ? curK : pickNearestStrike(nextStrikes, curK || snap.spot || snap.futures || 0);
+        form.elements.strike.innerHTML = nextStrikes.map(k => `<option value="${k}" ${k === pickedK ? 'selected' : ''}>${k}</option>`).join('');
+        form.elements.strike.value = String(pickedK);
+        syncEditEntryFromChain();
       };
+      if (form.elements.strike) form.elements.strike.onchange = syncEditEntryFromChain;
+      if (form.elements.type) form.elements.type.onchange = syncEditEntryFromChain;
       form.onclick = e => {
         if (e.target.dataset.closeM) closeModal();
         if (e.target.dataset.elots) form.elements.lots.value = Math.max(1, Math.min(20000, (+form.elements.lots.value || 1) + +e.target.dataset.elots));
@@ -1522,16 +1615,20 @@
         const nextSide = +form.elements.side.value;
         const nextLots = Math.max(1, +form.elements.lots.value || 1);
         const nextEntry = Math.max(0, +form.elements.entry.value || 0);
-        const nextExit = Math.max(0, +form.elements.exit.value || 0);
+        const rawExit = String(form.elements.exit?.value ?? '').trim();
+        const isClosed = rawExit !== '';
+        const nextExit = isClosed ? Math.max(0, Number(rawExit) || 0) : 0;
 
         let nextCurrent = leg.current;
+        let nextIv = leg.iv;
         if (nextExp !== leg.expiry || nextStrike !== leg.strike || nextType !== leg.type) {
           const mk = await F.lookupLegMark(snap.symbol, snap.exchange, { expiry: nextExp, type: nextType, strike: nextStrike, iv: leg.iv, entry: nextEntry });
           if (mk?.price > 0) nextCurrent = mk.price;
+          if (mk?.iv > 0) nextIv = mk.iv;
         }
         Object.assign(leg, {
           expiry: nextExp, type: nextType, strike: nextStrike, side: nextSide,
-          lots: nextLots, entry: nextEntry, current: nextCurrent, exit: nextExit, closed: nextExit > 0,
+          lots: nextLots, entry: nextEntry, current: nextCurrent, iv: nextIv, exit: nextExit, closed: isClosed,
         });
         closeModal();
         renderAll();
@@ -1559,7 +1656,7 @@
         </div>
       `);
       const ed = dom.querySelector('#ob-notes-editor');
-      ed.innerHTML = activeTradeNotes ? esc(activeTradeNotes).replace(/\n/g, '<br>') : '';
+      ed.innerHTML = activeTradeNotes ? (/<[a-z][\s\S]*>/i.test(activeTradeNotes) ? sanitizeNotesHtml(activeTradeNotes) : esc(activeTradeNotes).replace(/\n/g, '<br>')) : '';
       dom.querySelector('.ob-notes-toolbar').onclick = e => {
         const b = e.target.closest('[data-cmd]');
         if (!b) return;
@@ -1568,7 +1665,8 @@
       };
       dom.querySelector('[data-close-m]').onclick = closeModal;
       dom.querySelector('#ob-notes-save').onclick = () => {
-        activeTradeNotes = (ed.innerText || '').trim();
+        const plain = (ed.innerText || '').trim();
+        activeTradeNotes = plain ? sanitizeNotesHtml(ed.innerHTML) : '';
         if (activeTradeId) Store.updateNotes(activeTradeId, activeTradeNotes);
         closeModal();
         showToast('Strategy notes saved.');
@@ -1681,11 +1779,16 @@
         return;
       }
 
-      // P&L Tab (shows Live LTP + Projected Future Target Date Price & P&L when Target Date / What-If active)
+      // P&L Tab (only enabled legs; shows Live LTP + Projected Future Target Date Price & P&L when active)
+      const pnlLegs = legs.filter(l => l.enabled);
+      if (!pnlLegs.length) {
+        stage.innerHTML = '<p class="ob-empty">Please select at least one leg for P&amp;L data</p>';
+        return;
+      }
       const scenOn = isScenarioActive();
       const targetIsoPnl = addDaysIso(snap?.asOfDay || F.todayIST(), Math.max(0, nextNDays));
       const refShiftedPnl = getRefPrice();
-      const rowsHtml = legs.map(l => {
+      const rowsHtml = pnlLegs.map(l => {
         const lbl = `${l.side === 1 ? '+' : '-'}${l.lots}x ${F.isoToOpstraExpiry(l.expiry)} ${l.type === 'FUT' ? 'FUTURES' : l.strike + l.type}`;
         const projPx = scenOn ? legScenarioPrice(l, refShiftedPnl, nextNDays, ivShiftPp) : l.current;
         const lp = scenOn ? legScenarioPnl(l, refShiftedPnl, nextNDays, ivShiftPp) : legCurrentPnl(l);
@@ -1695,11 +1798,11 @@
           <td>${trimZero(l.entry, 2)}</td>
           <td>${l.closed ? '-' : trimZero(l.current, 2)}</td>
           ${scenOn ? `<td>${l.closed ? '-' : trimZero(projPx, 2)}</td>` : ''}
-          <td>${l.closed ? trimZero(l.exit, 2) : '0'}</td>
+          <td>${l.closed ? trimZero(l.exit, 2) : '—'}</td>
           <td class="${cls}">${trimZero(lp, 2)}</td>
         </tr>`;
       }).join('');
-      const totPnl = legs.reduce((s, l) => s + (scenOn ? legScenarioPnl(l, refShiftedPnl, nextNDays, ivShiftPp) : legCurrentPnl(l)), 0);
+      const totPnl = pnlLegs.reduce((s, l) => s + (scenOn ? legScenarioPnl(l, refShiftedPnl, nextNDays, ivShiftPp) : legCurrentPnl(l)), 0);
       const scenBannerPnl = scenOn
         ? `<div class="ob-scenario-banner"><span>Projected P&amp;L on <strong>${esc(F.isoToDDMMYYYY(targetIsoPnl))}</strong> (T+${nextNDays}d · Spot ₹${trimZero(refShiftedPnl, 2)}${ivShiftPp ? ` · IV ${ivShiftPp > 0 ? '+' : ''}${ivShiftPp}pp` : ''})</span></div>`
         : '';
@@ -1744,6 +1847,16 @@
       if (!hasLegs) {
         savePopoverOpen = false;
         el('save-popover').hidden = true;
+        if (el('pos-list')) el('pos-list').innerHTML = '';
+        if (el('active-trade-title')) el('active-trade-title').textContent = '';
+        for (const id of ['m-pop', 'm-maxprofit', 'm-maxloss', 'm-rr', 'm-be', 'm-pnl', 'm-credit', 'm-margin']) {
+          if (el(id)) el(id).textContent = '—';
+        }
+        host.querySelectorAll('.ob-tab-btn').forEach(b => {
+          const act = b.dataset.obTab === activeTab;
+          b.classList.toggle('active', act);
+          b.setAttribute('aria-selected', String(act));
+        });
         window.dispatchEvent(new CustomEvent('iwsm:strategy-changed'));
         return;
       }
@@ -1788,14 +1901,16 @@
         el('m-maxprofit').className = ana.maxProfit > 0 ? 'ob-val-gain' : '';
         el('m-maxloss').textContent = ana.maxLoss === Infinity ? '₹ Undefined' : moneySigned(-Math.abs(ana.maxLoss), 0) + marginPct(-Math.abs(ana.maxLoss));
         el('m-maxloss').className = ana.maxLoss > 0 && ana.maxLoss !== Infinity ? 'ob-val-loss' : '';
-        const rr = Number.isFinite(ana.maxProfit) && Number.isFinite(ana.maxLoss) && ana.maxLoss > 0
+        const rr = Number.isFinite(ana.maxProfit) && Number.isFinite(ana.maxLoss) && ana.maxProfit > 0 && ana.maxLoss > 0
           ? '1:' + (ana.maxProfit / ana.maxLoss).toFixed(2)
           : 'NA';
         el('m-rr').textContent = rr;
         el('m-be').textContent = ana.breaks.length ? ana.breaks.map(x => Number(x).toFixed(1)).join(' - ') : '—';
         el('m-pnl').textContent = moneySigned(ana.totalPnl, 0) + marginPct(ana.totalPnl);
         el('m-pnl').className = ana.totalPnl > 0.01 ? 'ob-val-gain' : ana.totalPnl < -0.01 ? 'ob-val-loss' : '';
-        el('m-credit').textContent = ana.netCredit > 0 ? moneySigned(ana.netCredit, 0) : '₹ 0';
+        const isDebit = Number.isFinite(ana.rawCredit) && ana.rawCredit < -0.5;
+        if (el('m-credit-lbl')) el('m-credit-lbl').textContent = isDebit ? 'Net Debit' : 'Net Credit';
+        el('m-credit').textContent = isDebit ? moneySigned(ana.rawCredit, 0) : (ana.netCredit > 0 ? moneySigned(ana.netCredit, 0) : '₹ 0');
         el('m-margin').textContent = '₹ +' + Math.round(ana.estMargin).toLocaleString('en-US');
       }
 
@@ -1803,10 +1918,14 @@
       window.dispatchEvent(new CustomEvent('iwsm:strategy-changed'));
     }
 
+    let symbolSwitchSeq = 0;
     async function switchSymbol(symbol, exchange = 'nse_fo', keepLegs = false) {
+      const mySeq = ++symbolSwitchSeq;
       el('symbol-search').disabled = true;
       try {
-        snap = await F.loadSymbolSnapshot(symbol, exchange);
+        const loaded = await F.loadSymbolSnapshot(symbol, exchange);
+        if (mySeq !== symbolSwitchSeq) return;
+        snap = loaded;
         chainExpiry = snap.defaultExpiry || snap.expiries[0] || '';
         selectedManualExpiry = chainExpiry;
         if (!keepLegs) {
@@ -1815,15 +1934,25 @@
           activeTradeName = '';
           activeTradeNotes = '';
           payoffDate = snap.asOfDay;
+          el('segment').value = 'Options';
+          activeTab = 'payoff';
+          basis = 'spot';
+          if (el('basis-toggle')) el('basis-toggle').checked = false;
+          greeksInDecimals = false;
+          greeksInRs = false;
+          sortAsc = true;
+          customManualPrice = null;
+          customManualIv = null;
         }
         spotShiftPct = 0; ivShiftPp = 0; nextNDays = 0;
         syncManualForm(false);
         renderTemplates();
         renderAll();
       } catch (err) {
+        if (mySeq !== symbolSwitchSeq) return;
         showToast('Could not load ' + symbol + ': ' + (err.message || String(err)), true);
       } finally {
-        el('symbol-search').disabled = false;
+        if (mySeq === symbolSwitchSeq) el('symbol-search').disabled = false;
       }
     }
 
@@ -1835,29 +1964,40 @@
         const ae = document.activeElement;
         if (ae && host.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return { skipped: true };
       }
+      const reqSeq = symbolSwitchSeq;
+      const reqSym = snap.symbol;
+      const reqExch = snap.exchange;
       refreshInFlight = true;
       try {
-        snap = await F.loadSymbolSnapshot(snap.symbol, snap.exchange, true);
+        const nextSnap = await F.loadSymbolSnapshot(reqSym, reqExch, true);
+        if (reqSeq !== symbolSwitchSeq || !snap || snap.symbol !== reqSym || snap.exchange !== reqExch) {
+          return { skipped: true };
+        }
+        snap = nextSnap;
         if (selectedManualExpiry && selectedManualExpiry !== snap.defaultExpiry && snap.isLive) {
           await F.loadExpiryChain(snap, selectedManualExpiry, true);
+          if (reqSeq !== symbolSwitchSeq) return { skipped: true };
         }
         if (chainOpen && chainExpiry && chainExpiry !== snap.defaultExpiry && chainExpiry !== selectedManualExpiry && snap.isLive) {
           await F.loadExpiryChain(snap, chainExpiry, true);
+          if (reqSeq !== symbolSwitchSeq) return { skipped: true };
         }
         for (const l of legs) {
           if (l.closed) continue;
-          const mk = await F.lookupLegMark(snap.symbol, snap.exchange, l, false);
+          const mk = await F.lookupLegMark(reqSym, reqExch, l, false);
+          if (reqSeq !== symbolSwitchSeq) return { skipped: true };
           if (mk && mk.price > 0) {
             l.current = Number(mk.price.toFixed(2));
             if (mk.iv > 0) l.iv = mk.iv;
           }
         }
+        if (reqSeq !== symbolSwitchSeq) return { skipped: true };
         syncManualForm(true);
         renderAll();
         if (!silent) showToast('Quotes refreshed for ' + snap.symbol + '.');
         return { source: snap.source, quoteStamp: String(snap.asOfSec || snap.asOf || snap.asOfDay || '').replace('T', ' '), live: Boolean(snap.isLive) };
       } catch (e) {
-        if (!silent) showToast('Refresh failed: ' + e.message, true);
+        if (!silent && reqSeq === symbolSwitchSeq) showToast('Refresh failed: ' + e.message, true);
         throw e;
       } finally {
         refreshInFlight = false;
@@ -1930,7 +2070,11 @@
         e.preventDefault();
         const iso = F.parseUserDate(el('payoff-date').value);
         closeCal();
-        if (iso) applyPayoffDate(iso); else renderAll();
+        if (iso) applyPayoffDate(iso);
+        else {
+          showToast('Invalid date "' + el('payoff-date').value.trim() + '" — use DD-MM-YYYY format.', true);
+          renderAll();
+        }
       }
     });
     el('payoff-cal').addEventListener('click', e => {
@@ -1991,6 +2135,12 @@
       if (!snap) return;
       const chosen = el('expiry').value;
       selectedManualExpiry = chosen;
+      if (el('segment').value === 'Options' && !(snap.chainsByExpiry[chosen]?.length)) {
+        el('strike').innerHTML = '<option value="">Loading…</option>';
+        el('chip-price').textContent = '—';
+        el('chip-iv').textContent = '—';
+      }
+      renderAll();
       const mySeq = ++expiryLoadSeq;
       await F.loadExpiryChain(snap, chosen);
       if (mySeq !== expiryLoadSeq) return;
@@ -2019,6 +2169,7 @@
       } else {
         const k = +el('strike').value;
         const typ = el('opttype').value;
+        if (!Number.isFinite(k) || k <= 0) { showToast('Option chain strikes are unavailable or still loading for ' + F.isoToOpstraExpiry(exp) + '. Select another expiry.', true); return; }
         const row = (snap.chainsByExpiry[exp] || []).find(r => r.strike === k);
         const sideObj = typ === 'CE' ? row?.ce : row?.pe;
         const livePx = sideObj?.ltp || 0;
@@ -2078,6 +2229,7 @@
       if (fillCell && snap) {
         const typ = fillCell.dataset.ocFill, k = +fillCell.dataset.ocK;
         el('segment').value = 'Options';
+        selectedManualExpiry = chainExpiry;
         el('expiry').value = chainExpiry;
         el('opttype').value = typ;
         syncManualForm(true);
@@ -2137,7 +2289,18 @@
     el('btn-reset').onclick = () => {
       legs = []; activeTradeId = null; activeTradeName = ''; activeTradeNotes = '';
       spotShiftPct = 0; ivShiftPp = 0; nextNDays = 0;
+      el('segment').value = 'Options';
+      selectedManualExpiry = snap?.defaultExpiry || snap?.expiries?.[0] || '';
+      activeTab = 'payoff';
+      basis = 'spot';
+      if (el('basis-toggle')) el('basis-toggle').checked = false;
+      greeksInDecimals = false;
+      greeksInRs = false;
+      sortAsc = true;
+      customManualPrice = null;
+      customManualIv = null;
       payoffDate = snap?.asOfDay || F.todayIST();
+      syncManualForm(false);
       renderAll();
     };
     el('select-all').onchange = e => {
@@ -2146,8 +2309,9 @@
       renderAll();
     };
     el('btn-sort').onclick = () => {
+      const dir = sortAsc ? 1 : -1;
+      legs.sort((a, b) => dir * (a.expiry.localeCompare(b.expiry) || a.strike - b.strike || a.type.localeCompare(b.type)));
       sortAsc = !sortAsc;
-      legs.sort((a, b) => (sortAsc ? 1 : -1) * (a.expiry.localeCompare(b.expiry) || a.strike - b.strike || a.type.localeCompare(b.type)));
       renderAll();
     };
     el('pos-list').onclick = e => {
@@ -2203,6 +2367,17 @@
         el('save-menu').hidden = true;
       }
     });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (activeCal) { closeCal(); return; }
+      if (savePopoverOpen) {
+        savePopoverOpen = false;
+        el('save-popover').hidden = true;
+        el('save-menu').hidden = true;
+        return;
+      }
+      if (comboOpen) closeCombo(true);
+    });
 
     // === Public Bridge for Portfolio "ANALYZE TRADE" & Legacy Compare/Screener Tabs ===
     async function loadPortfolioTrade(trade) {
@@ -2213,7 +2388,9 @@
       activeTradeName = trade.name;
       activeTradePortfolio = trade.portfolio || 'paper';
       activeTradeNotes = trade.notes || '';
-      payoffDate = trade.payoffDate || getEarliestActiveExpiry() || snap.asOfDay;
+      const asOf = snap.asOfDay || F.todayIST();
+      payoffDate = (trade.payoffDate && trade.payoffDate >= asOf) ? trade.payoffDate : asOf;
+      nextNDays = Math.max(0, F.dteBetween(asOf, payoffDate));
       activeTab = 'payoff';
       renderAll();
       root.location.hash = 'builder-start';

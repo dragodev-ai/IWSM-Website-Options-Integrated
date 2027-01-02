@@ -995,12 +995,16 @@
 
     if (instrumentKey === 'equity') {
       allowedQty = Math.max(1, rawQuantity);
-      if (resLots) resLots.textContent = 'Cash Equity (Direct Shares)';
+      if (resLots) resLots.textContent = rawQuantity < 1 ? '1 Share min (exceeds risk cap)' : 'Cash Equity (Direct Shares)';
     } else {
-      lotsCount = Math.floor(rawQuantity / lotSize);
-      if (lotsCount < 1) lotsCount = 1; // Minimum 1 lot
+      const exactLots = Math.floor(rawQuantity / lotSize);
+      lotsCount = Math.max(1, exactLots);
       allowedQty = lotsCount * lotSize;
-      if (resLots) resLots.textContent = `${lotsCount} Lot${lotsCount > 1 ? 's' : ''} (${lotSize} / lot)`;
+      if (resLots) {
+        resLots.textContent = exactLots < 1
+          ? `1 Lot min (${lotSize}/lot — exceeds ₹${Math.round(maxRupeeRisk).toLocaleString('en-IN')} cap)`
+          : `${lotsCount} Lot${lotsCount > 1 ? 's' : ''} (${lotSize} / lot)`;
+      }
     }
 
     const actualRupeeRisk = allowedQty * pointRisk;
@@ -1017,7 +1021,11 @@
 
     // DOM Updates
     if (resMaxRisk) resMaxRisk.textContent = `₹${maxRupeeRisk.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-    if (resRiskPctSub) resRiskPctSub.textContent = `${riskPct.toFixed(1)}% of ₹${capital.toLocaleString('en-IN')} capital`;
+    if (resRiskPctSub) {
+      resRiskPctSub.textContent = actualRupeeRisk > maxRupeeRisk + 0.5
+        ? `Actual 1-lot risk: ₹${Math.round(actualRupeeRisk).toLocaleString('en-IN')} (${((actualRupeeRisk / capital) * 100).toFixed(1)}% > ${riskPct.toFixed(1)}% cap)`
+        : `${riskPct.toFixed(1)}% of ₹${capital.toLocaleString('en-IN')} capital`;
+    }
     if (resQuantity) resQuantity.textContent = `${allowedQty.toLocaleString('en-IN')} Qty`;
     if (resPtRisk) resPtRisk.textContent = `${pointRisk.toFixed(2)} pts`;
     if (resTradeVal) resTradeVal.textContent = `Value: ₹${totalTradeValue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
@@ -1114,9 +1122,9 @@ Generated via IWSM Risk Discipline Engine (Jaipur)`;
   // --------------------------------------------------------------------------
   // Lead capture and confirmed-save messages are handled by lead-form.js.
 
-  // Pre-fill enquiry with module/faculty on click (keeping #hero-course strictly on Gamma Plan)
+  // Pre-fill enquiry with selected course/program on click
   window.enquireForCourse = function (courseName) {
-    const courseSelects = document.querySelectorAll('select[name="course"]:not(#hero-course)');
+    const courseSelects = document.querySelectorAll('select[name="course"]');
     courseSelects.forEach((sel) => {
       let found = false;
       for (let i = 0; i < sel.options.length; i++) {

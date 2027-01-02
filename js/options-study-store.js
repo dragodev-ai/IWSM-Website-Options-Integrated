@@ -63,6 +63,7 @@
         const list=async()=>ordered(await transaction('readonly',store=>store.getAll()));
         resolve({
           async save(raw){const record=validate(raw),stamp=now();record.savedAt=Number.isFinite(stamp)&&stamp>=0?stamp:Date.now();await transaction('readwrite',store=>store.put(record,record.session.id));},
+          async remove(id){if(!id)return;await transaction('readwrite',store=>store.delete(String(id)));},
           list,
           async latest(){return latestValid(await list());},
           close

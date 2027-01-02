@@ -5,9 +5,11 @@ and 5-minute Intraday Futures OHLC + ATM IV strictly from verified NSE/BSE archi
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
+import time
 from collections import OrderedDict, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -19,8 +21,9 @@ SYMBOL_RE = re.compile(r'^[A-Z0-9&._-]{1,40}$')
 RATE = 0.065
 
 _STATIC_EOD_CACHE: dict[str, Any] = {'mtime': 0.0, 'payload': None}
-_COMPUTED_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+_COMPUTED_CACHE: OrderedDict[tuple[str, str], tuple[float, dict[str, Any]]] = OrderedDict()
 _MAX_CACHE = 48
+_CACHE_TTL_SEC = 1800.0
 
 
 def _norm_cdf(x: float) -> float:
@@ -71,7 +74,12 @@ def _compute_eod_indicators(raw_rows: list[tuple[str, float, float, float, float
     log_rets: list[float | None] = [None]
     for i in range(1, len(raw_rows)):
         p, c = raw_rows[i - 1][4], raw_rows[i][4]
-        log_rets.append(math.log(c / p) if p > 0 and c > 0 else None)
+        if p > 0 and c > 0:
+            lr = math.log(c / p)
+            # Guard unadjusted corporate splits/bonuses (e.g. >35% single-day price drop/jump) from blowing up HV30/HV10!
+            log_rets.append(lr if abs(lr) <= 0.35 else None)
+        else:
+            log_rets.append(None)
 
     def rolling_hv(idx: int, win: int) -> float | None:
         if idx < win:
@@ -192,37 +200,91 @@ def _aggregate_dataset_to_5m(dataset: dict[str, Any], symbol: str) -> list[list[
     return out
 
 
+def _build_parquet_eod_rows(parquet_store, sym: str, exch: str) -> list[tuple[str, float, float, float, float, float | None]]:
+    """Build verified EOD OHLC + ATM IV series directly from 1-min Parquet partitions (supports SENSEX, NIFTY, BANKNIFTY)."""
+    try:
+        import polars as pl
+    except Exception:
+        return []
+    parts = parquet_store._partitions_for(sym)
+    if not parts:
+        return []
+    out_rows: list[tuple[str, float, float, float, float, float | None]] = []
+    for p in parts[-48:]:
+        pf = p.get('path')
+        if not pf:
+            continue
+        try:
+            df = (
+                pl.scan_parquet(str(pf))
+                .filter(pl.col('spot').is_not_null() & (pl.col('spot') > 0))
+                .group_by('date')
+                .agg([
+                    pl.col('spot').first().alias('o'),
+                    pl.col('spot').max().alias('h'),
+                    pl.col('spot').min().alias('l'),
+                    pl.col('spot').last().alias('c'),
+                    pl.col('iv').filter(
+                        pl.col('iv').is_not_null()
+                        & (pl.col('iv') > 0.01)
+                        & ((pl.col('strike') - pl.col('spot')).abs() <= pl.col('spot') * 0.015)
+                    ).median().alias('atm_iv'),
+                ])
+                .sort('date')
+                .collect()
+            )
+            for r in df.iter_rows(named=True):
+                dt_s = r['date'].isoformat() if hasattr(r['date'], 'isoformat') else str(r['date'])
+                raw_iv = r['atm_iv']
+                iv_v = None
+                if raw_iv is not None and math.isfinite(float(raw_iv)):
+                    fv = float(raw_iv)
+                    pct_iv = fv * 100.0 if fv <= 2.5 else fv
+                    if 2.0 <= pct_iv <= 200.0:
+                        iv_v = round(pct_iv, 2)
+                out_rows.append((dt_s, float(r['o']), float(r['h']), float(r['l']), float(r['c']), iv_v))
+        except Exception:
+            continue
+    return out_rows
+
+
+def _put_cache(cache_key: tuple[str, str], res: dict[str, Any]) -> dict[str, Any]:
+    _COMPUTED_CACHE[cache_key] = (time.monotonic(), res)
+    _COMPUTED_CACHE.move_to_end(cache_key)
+    while len(_COMPUTED_CACHE) > _MAX_CACHE:
+        _COMPUTED_CACHE.popitem(last=False)
+    return res
+
+
 def install_iv_chart(app, prefix: str = '/api/aliceblue', nse_archive=None, parquet_store=None):
     root_dir = Path(__file__).resolve().parents[2]
 
-    @app.get(prefix + '/iv-chart')
-    async def iv_chart_endpoint(symbol: str = 'NIFTY', mode: str = 'eod'):
-        sym = str(symbol or '').strip().upper()
-        if not SYMBOL_RE.fullmatch(sym):
-            raise HTTPException(400, 'Invalid ticker symbol')
-        m = str(mode or 'eod').strip().lower()
-        if m not in ('eod', 'intraday'):
-            raise HTTPException(400, 'Mode must be eod or intraday')
-
-        cache_key = (sym, m)
-        if cache_key in _COMPUTED_CACHE:
-            _COMPUTED_CACHE.move_to_end(cache_key)
-            return _COMPUTED_CACHE[cache_key]
-
+    def _compute_sync(sym: str, m: str) -> dict[str, Any]:
         if m == 'eod':
             static = _load_static_eod(root_dir)
             if static and isinstance(static.get('symbols'), dict) and sym in static['symbols']:
-                res = {
-                    'symbol': sym,
-                    'mode': 'eod',
-                    'source': static.get('source', 'Verified NSE Daily Derivatives Archive'),
-                    'columns': static.get('columns', ['date', 'open', 'high', 'low', 'close', 'iv', 'hv30', 'hv10', 'ivRvSpread', 'ivPercentile']),
-                    'rows': static['symbols'][sym],
-                }
-                _COMPUTED_CACHE[cache_key] = res
-                while len(_COMPUTED_CACHE) > _MAX_CACHE:
-                    _COMPUTED_CACHE.popitem(last=False)
-                return res
+                rows = static['symbols'][sym]
+                if rows:
+                    return {
+                        'symbol': sym,
+                        'mode': 'eod',
+                        'source': f'Verified NSE/BSE Daily Derivatives Archive ({sym})',
+                        'columns': static.get('columns', ['date', 'open', 'high', 'low', 'close', 'iv', 'hv30', 'hv10', 'ivRvSpread', 'ivPercentile']),
+                        'rows': rows,
+                    }
+
+            # Parquet-backed EOD OHLC + ATM IV (covers BSE SENSEX 2023-2026 & NIFTY/BANKNIFTY!)
+            exch_eod = 'bse_fo' if sym == 'SENSEX' else 'nse_fo'
+            if parquet_store and parquet_store.supports(sym, exch_eod):
+                pq_raw = _build_parquet_eod_rows(parquet_store, sym, exch_eod)
+                if pq_raw:
+                    return {
+                        'symbol': sym,
+                        'mode': 'eod',
+                        'source': f'Verified 1-Minute Options Archive EOD ({sym}, {len(pq_raw)} sessions)',
+                        'columns': ['date', 'open', 'high', 'low', 'close', 'iv', 'hv30', 'hv10', 'ivRvSpread', 'ivPercentile'],
+                        'rows': _compute_eod_indicators(pq_raw),
+                    }
 
             # On-demand calculation from local NSE archive for any of the 226+ F&O stocks
             if nse_archive and nse_archive.available():
@@ -260,17 +322,13 @@ def install_iv_chart(app, prefix: str = '/api/aliceblue', nse_archive=None, parq
                                 iv_val = round(sum(ivs) / len(ivs), 2)
                     raw_rows.append((dt, ref_px, ref_px, ref_px, ref_px, iv_val))
                 if raw_rows:
-                    res = {
+                    return {
                         'symbol': sym,
                         'mode': 'eod',
                         'source': f'Local NSE Derivatives Archive ({sym}, {len(raw_rows)} sessions)',
                         'columns': ['date', 'open', 'high', 'low', 'close', 'iv', 'hv30', 'hv10', 'ivRvSpread', 'ivPercentile'],
                         'rows': _compute_eod_indicators(raw_rows),
                     }
-                    _COMPUTED_CACHE[cache_key] = res
-                    while len(_COMPUTED_CACHE) > _MAX_CACHE:
-                        _COMPUTED_CACHE.popitem(last=False)
-                    return res
 
             return {'symbol': sym, 'mode': 'eod', 'source': '', 'columns': [], 'rows': []}
 
@@ -290,15 +348,13 @@ def install_iv_chart(app, prefix: str = '/api/aliceblue', nse_archive=None, parq
                         ds = rep.get('dataset') if isinstance(rep, dict) else rep
                         rows_5m = _aggregate_dataset_to_5m(ds, sym)
                         if len(rows_5m) >= 2:
-                            res = {
+                            return {
                                 'symbol': sym,
                                 'mode': 'intraday',
                                 'source': f'Verified 5-Min Futures & ATM IV from 1-Min Archive ({sym})',
                                 'columns': ['timestamp', 'open', 'high', 'low', 'close', 'iv'],
                                 'rows': rows_5m,
                             }
-                            _COMPUTED_CACHE[cache_key] = res
-                            return res
             except Exception:
                 pass
 
@@ -309,16 +365,35 @@ def install_iv_chart(app, prefix: str = '/api/aliceblue', nse_archive=None, parq
                     j = json.loads(rpath.read_text(encoding='utf-8'))
                     rows_5m = _aggregate_dataset_to_5m(j.get('dataset') or j, sym)
                     if len(rows_5m) >= 2:
-                        res = {
+                        return {
                             'symbol': sym,
                             'mode': 'intraday',
                             'source': f'Verified 5-Min Intraday Futures & ATM IV Cache ({sym})',
                             'columns': ['timestamp', 'open', 'high', 'low', 'close', 'iv'],
                             'rows': rows_5m,
                         }
-                        _COMPUTED_CACHE[cache_key] = res
-                        return res
                 except Exception:
                     continue
 
         return {'symbol': sym, 'mode': 'intraday', 'source': '', 'columns': [], 'rows': []}
+
+    @app.get(prefix + '/iv-chart')
+    async def iv_chart_endpoint(symbol: str = '', underlying: str = '', mode: str = 'eod'):
+        raw_sym = symbol or underlying or 'NIFTY'
+        sym = str(raw_sym).strip().upper()
+        if sym == 'TATAMOTORS':
+            sym = 'TMPV'
+        if not SYMBOL_RE.fullmatch(sym):
+            raise HTTPException(400, 'Invalid ticker symbol')
+        m = str(mode or 'eod').strip().lower()
+        if m not in ('eod', 'intraday'):
+            raise HTTPException(400, 'Mode must be eod or intraday')
+
+        cache_key = (sym, m)
+        cached = _COMPUTED_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _CACHE_TTL_SEC:
+            _COMPUTED_CACHE.move_to_end(cache_key)
+            return cached[1]
+
+        res = await asyncio.to_thread(_compute_sync, sym, m)
+        return _put_cache(cache_key, res)

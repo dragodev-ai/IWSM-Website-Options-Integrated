@@ -843,16 +843,17 @@ html[data-theme="dark"] #options-simulator .opstra-status.is-error {
   filter: brightness(1.09);
 }
 
-#options-simulator .opstra-step-1m { background: #c58534 !important; }
-#options-simulator .opstra-step-5m { background: #986c5c !important; }
-#options-simulator .opstra-step-15m { background: #4c8c74 !important; }
-#options-simulator .opstra-step-30m { background: #227355 !important; }
+#options-simulator .opstra-step-1m { background: #9a5c0c !important; }
+#options-simulator .opstra-step-5m { background: #7f5343 !important; }
+#options-simulator .opstra-step-15m { background: #2e6e58 !important; }
+#options-simulator .opstra-step-30m { background: #1c6348 !important; }
 #options-simulator .opstra-step-1d { background: #104b34 !important; }
 
-html[data-theme="dark"] #options-simulator .opstra-step-1m { background: #b7792b !important; }
-html[data-theme="dark"] #options-simulator .opstra-step-5m { background: #8c6050 !important; }
-html[data-theme="dark"] #options-simulator .opstra-step-15m { background: #3b6d96 !important; }
-html[data-theme="dark"] #options-simulator .opstra-step-30m { background: #265994 !important; }
+html[data-theme="dark"] #options-simulator .opstra-btn-play { color: #04101f !important; }
+html[data-theme="dark"] #options-simulator .opstra-step-1m { background: #9a5c0c !important; }
+html[data-theme="dark"] #options-simulator .opstra-step-5m { background: #7f5343 !important; }
+html[data-theme="dark"] #options-simulator .opstra-step-15m { background: #2e6088 !important; }
+html[data-theme="dark"] #options-simulator .opstra-step-30m { background: #215188 !important; }
 html[data-theme="dark"] #options-simulator .opstra-step-1d { background: #163d6e !important; }
 
 /* ===== Sub-Bar: Centered Clock + Right Strategies & Get Option Chain ===== */

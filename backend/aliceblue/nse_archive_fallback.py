@@ -336,10 +336,16 @@ class LocalNseArchive:
 
         scan_entries = [r for r in recent_entries if r['date'] > static_latest] if (by_exp and static_latest) else recent_entries
         if scan_entries:
-            # Indices can have weekly expiries (scan every 4th trading day); stocks only have monthly expiries (every 15th day captures all 3 active months!)
-            step = 4 if symbol in ('NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50') else 15
+            # Indices can have weekly expiries (scan every 4th trading day); stocks have monthly expiries
+            # so scanning every 8th day PLUS the last 2 trading days of every calendar month guarantees exact expiry lastDate!
+            step = 4 if symbol in ('NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50') else 8
             indices = set(range(0, len(scan_entries), step))
             indices.add(len(scan_entries) - 1)
+            for idx in range(len(scan_entries) - 1):
+                if scan_entries[idx]['date'][:7] != scan_entries[idx + 1]['date'][:7]:
+                    indices.add(idx)
+                    if idx > 0:
+                        indices.add(idx - 1)
             for idx in sorted(indices):
                 entry = scan_entries[idx]
                 dt = entry['date']

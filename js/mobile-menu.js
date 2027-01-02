@@ -68,9 +68,14 @@
           .map(l => {
             const targetFile = l.href.split('#')[0].toLowerCase();
             const targetHash = l.href.includes('#') ? '#' + l.href.split('#')[1].toLowerCase() : '';
+            const hasExactHashLink = links.some(x => {
+              const xf = x.href.split('#')[0].toLowerCase();
+              const xh = x.href.includes('#') ? '#' + x.href.split('#')[1].toLowerCase() : '';
+              return xh && xf === currentFile && xh === currentHash;
+            });
             const active =
               (targetHash && currentFile === targetFile && currentHash === targetHash) ||
-              (!targetHash && currentFile === targetFile && !currentHash);
+              (!targetHash && currentFile === targetFile && (!currentHash || !hasExactHashLink));
             return `<a href="${l.href}"${active ? ' aria-current="page"' : ''}>${l.label}</a>`;
           })
           .join('')}

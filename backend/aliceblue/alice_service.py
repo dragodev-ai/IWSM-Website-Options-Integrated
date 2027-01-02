@@ -2,7 +2,7 @@
 import asyncio, base64, hashlib, json, logging, math, os, re, secrets, sqlite3, time
 from collections import deque
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 import httpx
@@ -875,6 +875,20 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
 
     @app.get(PREFIX + '/expiries')
     async def expiries(req: Request, underlying: str, exch: str = 'nse_fo', start: str = '', end: str = ''):
+        if start and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', start):
+            raise HTTPException(400, 'Invalid start date (expected YYYY-MM-DD)')
+        if end and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', end):
+            raise HTTPException(400, 'Invalid end date (expected YYYY-MM-DD)')
+        if start:
+            try:
+                datetime.strptime(start, '%Y-%m-%d')
+            except ValueError:
+                raise HTTPException(400, 'Invalid start date')
+        if end:
+            try:
+                datetime.strptime(end, '%Y-%m-%d')
+            except ValueError:
+                raise HTTPException(400, 'Invalid end date')
         from nifty_backup import NiftyBackup
 
         local = []
@@ -904,7 +918,7 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                     local = nb.expiries(start, end)
             except (ValueError, OSError, sqlite3.Error):
                 pass
-        if exch == 'nse_fo' and nse_archive.available() and ((not local and not parquet_exps) or (is_historical_window and not local and not getattr(broker, '_has_mock_transport', False))):
+        if exch == 'nse_fo' and nse_archive.available() and ((not local and not parquet_exps) or (is_historical_window and not getattr(broker, '_has_mock_transport', False))):
             try:
                 nse_exps = await asyncio.to_thread(nse_archive.expiries, underlying, start, end)
             except (ValueError, OSError, sqlite3.Error):
@@ -912,26 +926,23 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
 
         effective_min_iso = start if (start and re.fullmatch(r'\d{4}-\d{2}-\d{2}', start)) else today_ist
         minute_exps = _sort_broker_expiries([*snap_min_exps, *parquet_exps, *nifty_min_exps], effective_min_iso)
-        has_minute_hist = bool(minute_exps or snap_exps)
+        has_minute_hist = bool(minute_exps)
         combined_local = _sort_broker_expiries([*snap_exps, *parquet_exps, *nifty_min_exps, *local, *nse_exps], effective_min_iso)
-        pub_exps = []
-        if not start or start >= today_ist or not combined_local:
-            try:
-                pub_exps = await app.state.public_expiries(underlying, exch, start)
-            except Exception:
-                pub_exps = []
-        else:
+        days_ago = 999
+        if start:
             try:
                 days_ago = (datetime.strptime(today_ist, '%Y-%m-%d').date() - datetime.strptime(start, '%Y-%m-%d').date()).days
             except ValueError:
                 days_ago = 999
-            if 0 <= days_ago <= 6:
-                try:
-                    pub_exps = await app.state.public_expiries(underlying, exch, start)
-                except Exception:
-                    pub_exps = []
+        is_recent_window = (not start) or (start >= today_ist) or (0 <= days_ago <= 6)
+        pub_exps = []
+        if is_recent_window:
+            try:
+                pub_exps = await asyncio.wait_for(app.state.public_expiries(underlying, exch, start), timeout=6.0)
+            except Exception:
+                pub_exps = []
 
-        if combined_local and start and start < today_ist and not pub_exps:
+        if combined_local and is_historical_window and not is_recent_window:
             src_label = (
                 f'Verified 1-Minute Historical Options Archive ({underlying})'
                 if parquet_exps
@@ -953,25 +964,39 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                 'source': src_label,
             }
 
-        if str(config.get('IWSM_MARKET_DATA_PROVIDER') or 'hybrid').strip().lower() in ('nse', 'hybrid') and exch == 'nse_fo' and hasattr(app.state, 'nse_live') and not getattr(broker, '_has_mock_transport', False) and (local_owner_mode or getattr(app.state, 'public_live_nse', False)) and (not start or start >= today_ist or (datetime.strptime(today_ist, '%Y-%m-%d').date() - datetime.strptime(start, '%Y-%m-%d').date()).days <= 6):
+        if str(config.get('IWSM_MARKET_DATA_PROVIDER') or 'hybrid').strip().lower() in ('nse', 'hybrid') and exch == 'nse_fo' and hasattr(app.state, 'nse_live') and not getattr(broker, '_has_mock_transport', False) and (local_owner_mode or getattr(app.state, 'public_live_nse', False)) and is_recent_window:
             try:
-                nse_live_exps = await app.state.nse_live.fetch_expiries(underlying)
+                nse_live_exps = await asyncio.wait_for(app.state.nse_live.fetch_expiries(underlying), timeout=6.0)
                 if nse_live_exps:
                     merged_nse = (
                         _sort_broker_expiries([*nse_live_exps, *combined_local], effective_min_iso)
-                        if (start and start < today_ist and combined_local)
+                        if (is_historical_window and combined_local)
                         else _sort_broker_expiries(nse_live_exps, effective_min_iso)
                     )
+                    live_min = _sort_broker_expiries([*nse_live_exps, *minute_exps], effective_min_iso) if not is_historical_window else minute_exps
                     return {
                         'expiries': merged_nse,
-                        'minuteExpiries': _sort_broker_expiries([*nse_live_exps, *minute_exps], effective_min_iso),
-                        'parquetMinuteAvailable': True,
+                        'minuteExpiries': live_min,
+                        'parquetMinuteAvailable': bool(live_min or not is_historical_window),
                         'expiryDetails': classify_expiries(merged_nse, start or today_ist),
                         'marketStatus': market_status_ist(),
                         'source': 'NSE Live Option Chain',
                     }
             except Exception:
                 pass
+
+        if is_historical_window and not is_recent_window and not combined_local:
+            return {
+                'expiries': [],
+                'minuteExpiries': [],
+                'expiryDetails': [],
+                'backup': True,
+                'historicalOnly': True,
+                'parquetMinuteAvailable': False,
+                'dataSourceStatus': 'HISTORICAL',
+                'marketStatus': market_status_ist(),
+                'source': f'No verified historical expiries for {underlying} on {start}',
+            }
 
         try:
             result = await market(req, 'expiries', exch, underlying)
@@ -1003,8 +1028,8 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                 if fallback_list:
                     return {
                         'expiries': fallback_list,
-                        'minuteExpiries': _sort_broker_expiries([*pub_exps, *minute_exps], effective_min_iso),
-                        'parquetMinuteAvailable': bool(pub_exps or has_minute_hist),
+                        'minuteExpiries': minute_exps,
+                        'parquetMinuteAvailable': has_minute_hist,
                         'expiryDetails': classify_expiries(fallback_list, start or today_ist),
                         'backup': not bool(pub_exps),
                         'publicMaster': bool(pub_exps),
@@ -1028,12 +1053,11 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
         if not re.fullmatch(r'[A-Z0-9&._-]{1,40}', sym) or exch_norm not in ('nse_fo', 'bse_fo'):
             raise HTTPException(422, 'Invalid underlying or exchange')
         yrs = max(1, min(10, int(years or 5)))
-        ckey = (exch_norm, sym, yrs)
+        today_ist = market_status_ist()['dateIST']
+        ckey = (exch_norm, sym, yrs, today_ist)
         hit = expiries_history_cache.get(ckey)
         if hit and time.monotonic() - hit[0] < 1800:
             return hit[1]
-
-        today_ist = market_status_ist()['dateIST']
         by_iso = {}
 
         def _merge(items):
@@ -1082,15 +1106,17 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
                 except Exception:
                     pass
 
-        arch_cov = nse_archive.coverage(sym) if (exch_norm == 'nse_fo' and nse_archive.available()) else {}
-        pq_cov_list = parquet_store.coverage(sym, exch_norm).get('symbols', []) if parquet_store.supports(sym, exch_norm) else []
+        arch_cov = await asyncio.to_thread(nse_archive.coverage, sym) if (exch_norm == 'nse_fo' and nse_archive.available()) else {}
+        pq_cov_list = (await asyncio.to_thread(parquet_store.coverage, sym, exch_norm)).get('symbols', []) if parquet_store.supports(sym, exch_norm) else []
         pq_cov = pq_cov_list[0] if pq_cov_list else {}
 
         # Filter to expiries <= today_ist + 365d (include all historical past expiries & active near expiries)
-        ordered = [by_iso[k] for k in sorted(by_iso)]
+        max_exp_horizon = (datetime.strptime(today_ist, '%Y-%m-%d').date() + timedelta(days=366)).isoformat()
+        ordered = [by_iso[k] for k in sorted(by_iso) if k <= max_exp_horizon]
         past_only = [x for x in ordered if x['iso'] < today_ist]
-        earliest = min((x for x in [arch_cov.get('earliestDate'), pq_cov.get('earliestDate'), ordered[0]['firstDate'] if ordered else None] if x), default=None)
+        earliest = ordered[0]['firstDate'] if ordered and ordered[0].get('firstDate') else min((x for x in [arch_cov.get('earliestDate'), pq_cov.get('earliestDate')] if x), default=None)
         latest = max((x for x in [arch_cov.get('latestDate'), pq_cov.get('latestDate'), ordered[-1]['lastDate'] if ordered else None] if x), default=None)
+        trading_days = arch_cov.get('tradingDays') or pq_cov.get('tradingDays') or (len(ordered) * 4 if pq_cov else 0)
 
         payload = {
             'symbol': sym,
@@ -1098,7 +1124,7 @@ def create_app(config, db, transport=None, snapshot_db=None, local_owner_mode: b
             'asOf': today_ist,
             'earliestDate': earliest,
             'latestDate': latest,
-            'tradingDays': arch_cov.get('tradingDays') or 0,
+            'tradingDays': trading_days,
             'hasMinuteArchive': bool(pq_cov),
             'minuteEarliestDate': pq_cov.get('earliestDate'),
             'minuteLatestDate': pq_cov.get('latestDate'),

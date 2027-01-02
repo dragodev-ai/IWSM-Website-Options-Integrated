@@ -29,11 +29,11 @@ OUT_JSON = ROOT / 'assets' / 'market-cache' / 'iv-eod-history.json'
 
 # Multi-year symbols bundled statically for instant GitHub Pages IV Charts
 TARGET_SYMBOLS = [
-    'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50',
+    'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50', 'SENSEX',
     'RELIANCE', 'INFY', 'TCS', 'HDFCBANK', 'ICICIBANK', 'SBIN', 'AXISBANK',
     'BAJFINANCE', 'ITC', 'LT', 'BHARTIARTL', 'KOTAKBANK', 'M&M', 'MARUTI',
-    'SUNPHARMA', 'TATAMOTORS', 'TATASTEEL', 'ADANIENT', 'ADANIGREEN',
-    'HINDUNILVR', 'WIPRO', 'HCLTECH', 'TITAN', 'TRENT', 'IDEA',
+    'SUNPHARMA', 'TATAMOTORS', 'TMPV', 'TATASTEEL', 'ADANIENT', 'ADANIGREEN',
+    'HINDUNILVR', 'WIPRO', 'HCLTECH', 'TITAN', 'TRENT', 'IDEA', 'HAL',
 ]
 TARGET_SET = set(TARGET_SYMBOLS)
 
@@ -170,7 +170,9 @@ def compute_indicators(raw_rows: list[tuple[str, float, float, float, float, flo
         prev_c = raw_rows[i - 1][4]
         cur_c = raw_rows[i][4]
         if prev_c > 0 and cur_c > 0:
-            log_rets.append(math.log(cur_c / prev_c))
+            lr = math.log(cur_c / prev_c)
+            # Exclude corporate-action splits/bonus discontinuities (|log return| > 35% in 1 day)
+            log_rets.append(lr if abs(lr) <= 0.35 else None)
         else:
             log_rets.append(None)
 
@@ -353,8 +355,25 @@ def main():
             enriched = enriched[-650:]
         symbols_out[sym] = enriched
 
+    # Also build SENSEX EOD IV from local BSE parquet archive when available
+    try:
+        import sys as _sys
+        _ba = str(ROOT / 'backend' / 'aliceblue')
+        if _ba not in _sys.path:
+            _sys.path.insert(0, _ba)
+        from iv_chart_service import _build_parquet_eod_rows, _compute_eod_indicators
+        from parquet_1min_store import Parquet1MinStore
+        pq_store = Parquet1MinStore()
+        if pq_store.supports('SENSEX', 'bse_fo'):
+            sx_raw = _build_parquet_eod_rows(pq_store, 'SENSEX', 'bse_fo')
+            if sx_raw and len(sx_raw) >= 5:
+                symbols_out['SENSEX'] = _compute_eod_indicators(sx_raw)
+                print(f'  Added SENSEX from Parquet archive ({len(sx_raw)} days)')
+    except Exception as exc:
+        print(f'  Skipped SENSEX parquet EOD: {exc}')
+
     payload = {
-        'version': '20261207-iv-eod-v1',
+        'version': '20270102-iv-eod-v2',
         'generatedAt': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
         'columns': ['date', 'open', 'high', 'low', 'close', 'iv', 'hv30', 'hv10', 'ivRvSpread', 'ivPercentile'],
         'source': 'Official NSE Daily Derivatives Bhavcopy & NIFTY OHLC Archive',

@@ -268,6 +268,36 @@ def rebuild_fno_all_archive(archive_root: Path, log_file: Path | None = None) ->
                 "source": "Verified NSE F&O Archive",
             }
 
+    # Include BSE SENSEX expiry entry from replay-SENSEX.json so static Builder/Simulator never miss bse_fo|SENSEX
+    sx_replay_path = MARKET_CACHE / "replay-SENSEX.json"
+    if sx_replay_path.is_file():
+        try:
+            sx_doc = json.loads(sx_replay_path.read_text(encoding="utf-8"))
+            sx_exps = sorted({
+                c["expiry"]
+                for c in (sx_doc.get("dataset") or {}).get("contracts", [])
+                if c.get("type") != "FUT" and c.get("expiry")
+            })
+            if sx_exps:
+                sx_codes = [_iso_to_code(e) for e in sx_exps]
+                out_expiries["bse_fo|SENSEX"] = {
+                    "expiries": sx_codes,
+                    "expiryDetails": [
+                        {
+                            "expiry": code,
+                            "code": code,
+                            "iso": e,
+                            "cycle": "weekly",
+                            "dte": max(0, (datetime.strptime(e, "%Y-%m-%d").date() - datetime.strptime(today_iso, "%Y-%m-%d").date()).days),
+                            "expired": e < today_iso,
+                        }
+                        for e, code in zip(sx_exps, sx_codes)
+                    ],
+                    "source": "Verified BSE SENSEX Archive",
+                }
+        except Exception:
+            pass
+
     MARKET_CACHE.mkdir(parents=True, exist_ok=True)
     bundle_text = json.dumps({"dates": dates, "symbols": out_symbols}, separators=(",", ":"))
     (MARKET_CACHE / "fno-all-archive.json").write_text(bundle_text, encoding="utf-8")

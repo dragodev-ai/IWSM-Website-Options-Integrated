@@ -12,7 +12,7 @@ from typing import Any
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# Official NSE Cash Market Trading Holidays (2025–2026)
+# Official NSE Cash Market Trading Holidays (2026–2027)
 NSE_EQUITY_HOLIDAYS: set[str] = {
     "2026-01-26",
     "2026-02-17",
@@ -31,6 +31,21 @@ NSE_EQUITY_HOLIDAYS: set[str] = {
     "2026-11-10",
     "2026-11-24",
     "2026-12-25",
+    "2027-01-26",
+    "2027-03-06",
+    "2027-03-22",
+    "2027-03-26",
+    "2027-04-14",
+    "2027-04-15",
+    "2027-04-19",
+    "2027-05-01",
+    "2027-05-18",
+    "2027-08-15",
+    "2027-10-02",
+    "2027-10-11",
+    "2027-10-29",
+    "2027-11-15",
+    "2027-12-25",
 }
 
 
@@ -163,6 +178,7 @@ class QuoteNormalizationService:
             else None
         )
         volatility = realized_vol_20d if realized_vol_20d is not None else intraday_range_pct
+        volatility_kind = "realized20d" if realized_vol_20d is not None else ("intradayRange" if intraday_range_pct is not None else None)
 
         gap_pct = pct_diff(open_p, prev_close)
 
@@ -211,6 +227,7 @@ class QuoteNormalizationService:
             "relativeVolume": rel_vol,
             "volumeChangePct": vol_change_pct,
             "volatility": volatility,
+            "volatilityKind": volatility_kind,
             "intradayRangePct": intraday_range_pct,
             "gapPct": gap_pct,
             "yearHigh": round(year_high, 2) if year_high is not None else None,

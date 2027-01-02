@@ -20,7 +20,7 @@
       ['RELIANCE', 500], ['HDFCBANK', 550], ['ICICIBANK', 700], ['INFY', 400], ['TCS', 175],
       ['SBIN', 750], ['BHARTIARTL', 475], ['AXISBANK', 625], ['LT', 175], ['ITC', 1600],
       ['KOTAKBANK', 400], ['BAJFINANCE', 750], ['M&M', 200], ['MARUTI', 50], ['SUNPHARMA', 350],
-      ['TATAMOTORS', 550], ['TATASTEEL', 5500], ['NTPC', 1500], ['HCLTECH', 350], ['WIPRO', 3000],
+      ['TATAMOTORS', 550], ['TMPV', 1600], ['TATASTEEL', 5500], ['NTPC', 1500], ['HCLTECH', 350], ['WIPRO', 3000],
       ['TITAN', 175], ['ADANIENT', 300], ['ADANIPORTS', 475], ['BAJAJFINSV', 500], ['ULTRACEMCO', 50],
       ['POWERGRID', 1900], ['ONGC', 2250], ['HAL', 150], ['BEL', 2850], ['TRENT', 100],
       ['ASIANPAINT', 250], ['COALINDIA', 1350], ['HINDALCO', 700], ['JSWSTEEL', 675], ['GRASIM', 250],
@@ -31,7 +31,7 @@
       ['RECLTD', 1275], ['BHEL', 2625], ['BANKBARODA', 2925], ['PNB', 8000], ['CANBK', 6750],
       ['CHOLAFIN', 625], ['SIEMENS', 125], ['ABB', 125], ['PIDILITIND', 250], ['TVSMOTOR', 350],
       ['DIXON', 50], ['POLYCAB', 125], ['PERSISTENT', 100], ['COFORGE', 375], ['LTIM', 150],
-      ['IRCTC', 875], ['HAVELLS', 500], ['VOLTAS', 375], ['ASHOKLEY', 2500], ['IDEA', 40000],
+      ['IRCTC', 875], ['HAVELLS', 500], ['VOLTAS', 375], ['ASHOKLEY', 2500], ['IDEA', 71475],
       ['INDUSTOWER', 1700], ['MUTHOOTFIN', 275], ['PAYTM', 725], ['NYKAA', 3125], ['DMART', 150],
     ].map(([symbol, lotSize]) => ({
       symbol,

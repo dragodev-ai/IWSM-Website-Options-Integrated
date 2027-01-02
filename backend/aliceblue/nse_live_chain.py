@@ -112,7 +112,7 @@ class NseLiveOptionChain:
         self._exp_cache: dict[str, tuple[float, list[str]]] = {}
         self._spot_cache: dict[tuple[str, str, str], tuple[float, dict[str, float]]] = {}
         self.http = httpx.AsyncClient(
-            timeout=httpx.Timeout(14.0),
+            timeout=httpx.Timeout(8.0),
             follow_redirects=True,
             transport=transport,
             event_hooks={"response": [_guard_nse_redirect]},
@@ -376,7 +376,10 @@ class NseLiveOptionChain:
         ckey = (sym, iso_exp, start, end, unit_lot, fut_iso, strike_window)
         now_m = time.monotonic()
         hit = self._intraday_cache.get(ckey)
-        if hit and (now_m - hit[0]) < 60.0:
+        cur_ist = datetime.now(IST)
+        is_closed_now = cur_ist.weekday() >= 5 or not ('09:15' <= cur_ist.strftime('%H:%M') <= '15:30')
+        cache_ttl = 300.0 if is_closed_now else 60.0
+        if hit and (now_m - hit[0]) < cache_ttl:
             return hit[1]
 
         opt_type = "Indices" if sym in NSE_INDEX_SYMBOLS else "Equity"
@@ -457,7 +460,7 @@ class NseLiveOptionChain:
         tasks.append(_fetch_spot_chart())
         tasks.append(_fetch_vix_chart())
 
-        gathered = await asyncio.gather(*tasks)
+        gathered = await asyncio.wait_for(asyncio.gather(*tasks), timeout=12.0)
         leg_maps: list[dict[str, float]] = list(gathered[: len(leg_specs)])
         fut_map: dict[str, float] = gathered[len(leg_specs)]
         spot_map: dict[str, float] = gathered[len(leg_specs) + 1]

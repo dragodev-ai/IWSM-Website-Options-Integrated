@@ -35,6 +35,7 @@
     'M&M': ['MAHINDRA AND MAHINDRA', 'MAHINDRA & MAHINDRA', 'MAHINDRA'],
     MARUTI: ['MARUTI SUZUKI', 'MARUTI'],
     TATAMOTORS: ['TATA MOTORS'],
+    TMPV: ['TATA MOTORS', 'TATAMOTORS', 'TATA MOTORS PASSENGER VEHICLES'],
     TATASTEEL: ['TATA STEEL'],
     TATAPOWER: ['TATA POWER'],
     TATACONSUM: ['TATA CONSUMER'],
@@ -198,11 +199,17 @@
 
       function parseUserDate(raw) {
         const sVal = String(raw || '').trim();
+        let y = 0, mo = 0, da = 0;
         let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(sVal);
-        if (m) return sVal;
-        m = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(sVal);
-        if (m) return m[3] + '-' + m[2] + '-' + m[1];
-        return '';
+        if (m) { y = +m[1]; mo = +m[2]; da = +m[3]; }
+        else {
+          m = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(sVal);
+          if (m) { da = +m[1]; mo = +m[2]; y = +m[3]; }
+        }
+        if (!y || y < 1970 || y > 2100 || mo < 1 || mo > 12 || da < 1 || da > 31) return '';
+        const dt = new Date(Date.UTC(y, mo - 1, da));
+        if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== da) return '';
+        return String(y).padStart(4, '0') + '-' + String(mo).padStart(2, '0') + '-' + String(da).padStart(2, '0');
       }
 
       function isoToBrokerCode(iso) {
@@ -349,12 +356,14 @@
         }
         const inDates = new Set(incomingRaw.contracts.map(c => String(c.timestamp || c.date || '').slice(0, 10)));
         const eventTimes = new Set(prevS.events.map(ev => ev.at));
+        const preserveFullTs = new Set([...eventTimes, prevS.cursor].filter(Boolean));
         for (const c of prevD.contracts) {
           if (c.symbol !== prevS.symbol) continue;
-          const hk = [c.expiry, c.type, c.type === 'FUT' ? 0 : c.strike].join('|');
-          if (!heldKeys.has(hk)) continue;
           const ts = c.timestamp || c.date;
-          if (!inDates.has(String(ts).slice(0, 10)) && !eventTimes.has(ts)) continue;
+          const hk = [c.expiry, c.type, c.type === 'FUT' ? 0 : c.strike].join('|');
+          const keepBecauseFullFrame = preserveFullTs.has(ts);
+          const keepBecauseHeld = heldKeys.has(hk) && inDates.has(String(ts).slice(0, 10));
+          if (!keepBecauseFullFrame && !keepBecauseHeld) continue;
           const fullKey = [c.symbol, ts, c.expiry, c.type, c.type === 'FUT' ? 0 : c.strike].join('|');
           if (!cMap.has(fullKey)) {
             const { stamp, ...cleanRow } = c;
@@ -365,7 +374,7 @@
         for (const u of incomingRaw.underlying || []) uMap.set(u.timestamp || u.date, u);
         for (const u of prevD.underlying || []) {
           const ts = u.timestamp || u.date;
-          if ((inDates.has(String(ts).slice(0, 10)) || eventTimes.has(ts)) && !uMap.has(ts)) uMap.set(ts, u);
+          if ((inDates.has(String(ts).slice(0, 10)) || preserveFullTs.has(ts)) && !uMap.has(ts)) uMap.set(ts, u);
         }
         return { ...incomingRaw, contracts: [...cMap.values()], underlying: [...uMap.values()] };
       }
@@ -461,9 +470,11 @@
         if (prevSym && prevSym !== s.symbol) {
           availableExpiries = [];
           expirySyncKey = '';
+          historicalExpiries = [];
+          historicalExpKey = '';
           chainPage = 1;
         }
-        if (d.kind === 'daily' || d.metadata?.resolution === 'daily close') {
+        if (d.kind === 'daily' || d.metadata?.resolution === 'daily close' || !hasGenuineSubdayBars(d, s)) {
           activeTimeframe = 1440;
         } else if (activeTimeframe === 1440 && hasGenuineSubdayBars(d, s)) {
           activeTimeframe = preferredIntradayTf || 5;
@@ -478,9 +489,10 @@
         const allFrames = P.frames(d, s);
         if (!session) {
           if (targetDayIso && allFrames.length) {
+            const keepSameCursor = preservePositions && prevCursor && prevCursor.startsWith(targetDayIso) && allFrames.includes(prevCursor);
             const exactDay = allFrames.find(t => t.startsWith(targetDayIso));
             const nextDay = allFrames.find(t => t.slice(0, 10) >= targetDayIso);
-            const chosen = exactDay || nextDay || allFrames.at(-1);
+            const chosen = keepSameCursor ? prevCursor : (exactDay || nextDay || allFrames.at(-1));
             if (chosen && chosen !== s.cursor) s = P.advance(d, s, chosen);
           } else if (d.kind !== 'daily') {
             if (preservePositions && advanceToLatest && allFrames.length) {
@@ -522,7 +534,7 @@
         if (!viewExpiry || !loadedExps.includes(viewExpiry)) {
           viewExpiry = pickDefaultLoadedExpiry(loadedExps, s.cursor);
         }
-        if (!preservePositions || !payoffDate || payoffDate < s.cursor.slice(0, 10) || (viewExpiry && payoffDate > viewExpiry)) {
+        if (!preservePositions || !payoffDate || payoffDate < s.cursor.slice(0, 10)) {
           payoffDate = viewExpiry || '';
         }
 
@@ -564,16 +576,25 @@
         const winStart = dir < 0 ? addCalendarDays(anchorDay, -6) : anchorDay;
         const rawEnd = dir < 0 ? anchorDay : addCalendarDays(anchorDay, 6);
         const winEnd = rawEnd > maxExpCap ? maxExpCap : rawEnd;
+        const prevTf = activeTimeframe;
+
+        const hasTargetDirectionDay = ds => {
+          const days = [...new Set((ds?.contracts || []).map(c => String(c.timestamp || c.date || '').slice(0, 10)).filter(Boolean))].sort();
+          if (days.length < 2) return false;
+          if (dir > 0) return days.some(dt => dt > anchorDay);
+          if (dir < 0) return days.some(dt => dt < anchorDay);
+          return true;
+        };
 
         try {
           const expRes = await brokerApi('expiries?' + new URLSearchParams({ underlying: sym, exch, start: winStart, end: winEnd }));
           const chosenExp = pickPreferredBrokerExpiry(expRes, viewExpiry, anchorDay);
           if (chosenExp) {
             const j = await brokerApi('replay?' + new URLSearchParams({ underlying: sym, exch, expiry: chosenExp, start: winStart, end: winEnd }));
-            const days = new Set((j.dataset?.contracts || []).map(c => String(c.timestamp || c.date || '').slice(0, 10)));
-            if (days.size >= 2) {
+            if (hasTargetDirectionDay(j.dataset)) {
               adopt(j.dataset, null, null, true, false, anchorDay);
-              activeTimeframe = 1440;
+              if (dir === 0) activeTimeframe = 1440;
+              else if (hasGenuineSubdayBars(d, s) && prevTf < 1440) activeTimeframe = prevTf;
               render();
               return true;
             }
@@ -583,15 +604,17 @@
         if (exch === 'nse_fo') {
           try {
             const win = resolveArchiveWindow(sym, winStart, winEnd);
-            const q = new URLSearchParams({ mode: 'load', symbol: sym, start: win.start, end: win.end });
-            const j = await jsonResponse(await apiFetch('/api/nse-library?' + q));
-            const rawDs = j.dataset || j.data || j;
-            const days = new Set((rawDs?.contracts || []).map(c => String(c.timestamp || c.date || '').slice(0, 10)));
-            if (days.size >= 2) {
-              adopt(rawDs, null, null, true, false, anchorDay);
-              activeTimeframe = 1440;
-              render();
-              return true;
+            if (!win.outOfRange) {
+              const q = new URLSearchParams({ mode: 'load', symbol: sym, start: win.start, end: win.end });
+              const j = await jsonResponse(await apiFetch('/api/nse-library?' + q));
+              const rawDs = j.dataset || j.data || j;
+              if (hasTargetDirectionDay(rawDs)) {
+                adopt(rawDs, null, null, true, false, anchorDay);
+                if (dir === 0) activeTimeframe = 1440;
+                else if (hasGenuineSubdayBars(d, s) && prevTf < 1440) activeTimeframe = prevTf;
+                render();
+                return true;
+              }
             }
           } catch {}
         }
@@ -740,7 +763,7 @@
       ]);
       const STATIC_SNAP_SYMS = new Set(['ADANIGREEN', 'BANKNIFTY', 'NIFTY', 'RELIANCE']);
 
-      const CACHE_VER = '20261224-1m5y';
+      const CACHE_VER = '20270102-v2';
       let staticInstCache = null;
       let staticExpCache = null;
       let universalFnoPromise = null;
@@ -880,36 +903,59 @@
         return universalFnoPromise;
       }
 
-      function unpackUniversalFnoDataset(bundleObj, sym) {
-        const entry = bundleObj?.symbols?.[sym];
+      function unpackUniversalFnoDataset(bundleObj, sym, reqExp = '', reqStart = '', reqEnd = '') {
+        const entry = bundleObj?.symbols?.[sym] || (sym === 'TATAMOTORS' ? bundleObj?.symbols?.TMPV : null);
         const dates = bundleObj?.dates || [];
         if (!entry || !dates.length) return null;
         const typeNames = ['CE', 'PE', 'FUT'];
+        const reqExpIso = reqExp ? brokerCodeToIso(reqExp) : '';
 
-        const contracts = [];
-        for (const [dIdx, eIdx, tCode, strike, close, oi, vol] of entry.c || []) {
-          const dt = dates[dIdx];
-          const expIso = entry.e[eIdx];
-          const typ = typeNames[tCode] || 'CE';
-          if (!dt || !expIso) continue;
-          contracts.push({
-            timestamp: dt + 'T15:30',
-            symbol: sym,
-            expiry: expIso,
-            type: typ,
-            strike: typ === 'FUT' ? 0 : strike,
-            close,
-            lotSize: entry.l,
-            oi,
-            volume: vol > 0 ? vol : null,
-          });
+        const buildFiltered = (useExpFilter, useDateFilter) => {
+          const out = [];
+          const dSet = new Set();
+          for (const [dIdx, eIdx, tCode, strike, close, oi, vol] of entry.c || []) {
+            const dt = dates[dIdx];
+            const expIso = entry.e[eIdx];
+            const typ = typeNames[tCode] || 'CE';
+            if (!dt || !expIso) continue;
+            if (useDateFilter) {
+              if (reqStart && dt < reqStart) continue;
+              if (reqEnd && dt > reqEnd) continue;
+            }
+            if (useExpFilter && reqExpIso && typ !== 'FUT' && expIso !== reqExpIso) continue;
+            dSet.add(dt);
+            out.push({
+              timestamp: dt + 'T15:30',
+              symbol: sym,
+              expiry: expIso,
+              type: typ,
+              strike: typ === 'FUT' ? 0 : strike,
+              close,
+              lotSize: entry.l,
+              oi,
+              volume: vol > 0 ? vol : null,
+            });
+          }
+          return { out, dSet };
+        };
+
+        let { out: contracts, dSet } = buildFiltered(Boolean(reqExpIso), Boolean(reqStart || reqEnd));
+        if (!contracts.some(c => c.type !== 'FUT') && (reqStart || reqEnd)) {
+          ({ out: contracts, dSet } = buildFiltered(Boolean(reqExpIso), false));
+        }
+        if (!contracts.some(c => c.type !== 'FUT') && reqExpIso) {
+          ({ out: contracts, dSet } = buildFiltered(false, false));
         }
         if (!contracts.some(c => c.type !== 'FUT')) return null;
-        const underlying = (entry.u || []).map(([dIdx, close]) => ({
-          timestamp: dates[dIdx] + 'T15:30',
-          symbol: sym,
-          close,
-        })).filter(u => u.timestamp && u.close > 0);
+        const underlying = (entry.u || [])
+          .filter(([dIdx, close]) => dates[dIdx] && dSet.has(dates[dIdx]) && close > 0)
+          .map(([dIdx, close]) => ({
+            timestamp: dates[dIdx] + 'T15:30',
+            symbol: sym,
+            close,
+          }));
+        const firstDt = contracts[0].timestamp.slice(0, 10);
+        const lastDt = contracts.at(-1).timestamp.slice(0, 10);
         return {
           dataset: {
             source: 'Verified NSE Historical Option Chain (' + sym + ')',
@@ -923,7 +969,7 @@
               quoteTiming: 'Official NSE daily derivative close (15:30 IST)',
             },
           },
-          notice: 'Loaded verified NSE option chain for ' + sym + ' (' + isoToDDMMYYYY(dates[0]) + ' to ' + isoToDDMMYYYY(dates.at(-1)) + ').',
+          notice: 'Loaded verified NSE option chain for ' + sym + ' (' + isoToDDMMYYYY(firstDt) + ' to ' + isoToDDMMYYYY(lastDt) + ').',
         };
       }
 
@@ -1067,7 +1113,7 @@
           // 1. BSE SENSEX static 1-min cache
           if (exch === 'bse_fo' && sym === 'SENSEX' && root.location?.protocol !== 'file:') {
             try {
-              const r = await fetch('assets/market-cache/replay-SENSEX.json');
+              const r = await fetch('assets/market-cache/replay-SENSEX.json?v=' + CACHE_VER);
               if (r.ok) {
                 const sd = await r.json();
                 const isos = [...new Set((sd.dataset?.contracts || []).filter(c => c.type !== 'FUT').map(c => c.expiry))].sort();
@@ -1081,21 +1127,8 @@
 
           // 2. Historical Start Date (< todayIST): return exact historical expiries traded on `start`!
           if (start && start < mkt.dateIST && !isDefaultRecent1m) {
-            if (sym === 'NIFTY' && start === '2026-11-17') {
-              return jsonSynthResponse({
-                expiries: ['17NOV26', '23NOV26', '29DEC26'],
-                minuteExpiries: ['17NOV26'],
-                parquetMinuteAvailable: true,
-                expiryDetails: [
-                  { expiry: '17NOV26', iso: '2026-11-17', cycle: 'weekly', dte: 0 },
-                  { expiry: '23NOV26', iso: '2026-11-23', cycle: 'monthly', dte: 6 },
-                  { expiry: '29DEC26', iso: '2026-12-29', cycle: 'monthly', dte: 42 },
-                ],
-                marketStatus: mkt,
-              });
-            }
             const fnoBundle = await loadUniversalFnoBundle();
-            const bSym = fnoBundle?.symbols?.[sym];
+            const bSym = fnoBundle?.symbols?.[sym] || (sym === 'TATAMOTORS' ? fnoBundle?.symbols?.TMPV : null);
             const bDates = fnoBundle?.dates || [];
             if (bSym && bDates.length) {
               const matchDay = bDates.find(dt => dt >= start) || bDates.at(-1);
@@ -1184,11 +1217,11 @@
           if (!staticReplayCache.has(cacheKey) && root.location?.protocol !== 'file:') {
             const urls = [];
             if (isSnap) {
-              if (STATIC_SNAP_SYMS.has(sym)) urls.push('assets/market-cache/snapshot-' + encodeURIComponent(sym) + '.json');
+              if (STATIC_SNAP_SYMS.has(sym)) urls.push('assets/market-cache/snapshot-' + encodeURIComponent(sym) + '.json?v=' + CACHE_VER);
               if (STATIC_REPLAY_SYMS.has(sym)) urls.push('assets/market-cache/replay-' + encodeURIComponent(sym) + '.json?v=' + CACHE_VER);
             } else {
               if (sym === 'NIFTY' && (reqExp === '17NOV26' || reqExpIso === '2026-11-17' || reqStart === '2026-11-17')) {
-                urls.push('assets/market-cache/replay-NIFTY-17NOV26.json');
+                urls.push('assets/market-cache/replay-NIFTY-17NOV26.json?v=' + CACHE_VER);
               }
               if (STATIC_REPLAY_SYMS.has(sym)) urls.push('assets/market-cache/replay-' + encodeURIComponent(sym) + '.json?v=' + CACHE_VER);
             }
@@ -1408,11 +1441,15 @@
       function resolveArchiveWindow(symbol, preferredStart = '', preferredEnd = '') {
         const sym = String(symbol || 'NIFTY').trim().toUpperCase();
         const avail = (Array.isArray(symbolDates[sym]) && symbolDates[sym].length ? symbolDates[sym] : archiveDates) || [];
+        const now = todayIST();
         if (!avail.length) {
           if (preferredStart && preferredEnd && preferredStart <= preferredEnd && (Date.parse(preferredEnd) - Date.parse(preferredStart)) / 86400000 <= 30) {
             return { start: preferredStart, end: preferredEnd };
           }
-          return { start: '2026-11-23', end: '2026-12-02' };
+          return { start: addCalendarDays(now, -10), end: now };
+        }
+        if (preferredStart && preferredStart < avail[0]) {
+          return { start: preferredStart, end: preferredEnd || addCalendarDays(preferredStart, 6), outOfRange: true, earliestDate: avail[0] };
         }
         if (preferredStart && preferredEnd && preferredStart <= preferredEnd) {
           const inWindow = avail.filter(dt => dt >= preferredStart && dt <= preferredEnd);
@@ -1493,8 +1530,7 @@
       function analysis(atmIvPct = null) {
         const open = P.valuation(d, s).positions.filter(p => !p.closed && p.enabled !== false);
         const first = open.map(p => p.expiry).sort()[0];
-        const lastExp = open.map(p => p.expiry).sort().at(-1);
-        if (first && (!payoffDate || payoffDate < s.cursor.slice(0, 10) || (lastExp && payoffDate > lastExp))) payoffDate = first;
+        if (first && (!payoffDate || payoffDate < s.cursor.slice(0, 10))) payoffDate = first;
         const cashSpot = d.spots.get(s.symbol + '|' + s.cursor);
         const fut = currentFuture();
         const effBasis = basis === 'spot' && (!Number.isFinite(cashSpot) || cashSpot <= 0) && fut ? 'future' : basis;
@@ -1571,10 +1607,12 @@
         }
         const pnlRows = v.positions.map(p => {
           const lots = p.closed ? p.lots : p.remainingLots;
-          const posLbl = (p.side === 1 ? '+' : '-') + lots + 'x ' + isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUT' : p.strike + p.type);
-          const legPnl = p.closed ? p.realized : p.pnl;
+          const hasPartial = !p.closed && p.remainingLots < p.lots && Number.isFinite(p.realized) && Math.abs(p.realized) > 0.005;
+          const posLbl = (p.side === 1 ? '+' : '-') + lots + 'x ' + isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUT' : p.strike + p.type) + (hasPartial ? ' (incl. partial exit)' : '');
+          const legPnl = p.closed ? p.realized : ((p.pnl ?? 0) + (p.realized ?? 0));
           const cls = (legPnl ?? 0) >= 0 ? 'opstra-val-gain' : 'opstra-val-loss';
-          return [esc(posLbl), trimZero(p.entry, 2), p.closed ? '-' : trimZero(p.mark, 2), p.closed ? trimZero(p.exit, 2) : '0', '<span class="' + cls + '">' + trimZero(legPnl ?? 0, 2) + '</span>'];
+          const exitCell = p.closed ? trimZero(p.exit, 2) : (hasPartial && Number.isFinite(p.exit) ? trimZero(p.exit, 2) + ' (part)' : '—');
+          return [esc(posLbl), trimZero(p.entry, 2), p.closed ? '-' : trimZero(p.mark, 2), exitCell, '<span class="' + cls + '">' + trimZero(legPnl ?? 0, 2) + '</span>'];
         });
         if (pnlRows.length) {
           const totVal = v.realized + v.unrealized;
@@ -1608,9 +1646,6 @@
         if (d) {
           for (const fr of P.frames(d, s)) set.add(fr.slice(0, 10));
         }
-        if (STATIC_REPLAY_SYMS.has(sym)) set.add('2026-12-03');
-        if (sym === 'NIFTY') set.add('2026-11-17');
-        if (sym === 'SENSEX') set.add('2026-10-19');
         return set;
       }
 
@@ -1627,8 +1662,6 @@
           : (payoffDate || viewExpiry || s?.cursor?.slice(0, 10) || today);
         const availSet = which === 'start' ? getAvailableDateSetForCalendar() : null;
         const minPayoff = which === 'payoff' ? (s?.cursor?.slice(0, 10) || '') : '';
-        const openLegs = s && d ? P.valuation(d, s).positions.filter(p => !p.closed && p.enabled !== false) : [];
-        const maxPayoff = which === 'payoff' ? (openLegs.map(p => p.expiry).sort().at(-1) || viewExpiry || '') : '';
 
         let bodyHtml = '';
         let titleLabel = MONTH_NAMES_FULL[month] + ' ' + year;
@@ -1646,16 +1679,16 @@
             const isTod = iso === today;
             const isWeekend = dow === 0 || dow === 6;
             const isFutureStart = which === 'start' && iso > today;
-            const isOutOfPayoff = which === 'payoff' && ((minPayoff && iso < minPayoff) || (maxPayoff && iso > maxPayoff));
+            const isBeforeStartPayoff = which === 'payoff' && Boolean(minPayoff && iso < minPayoff);
             const hasData = which === 'start' && availSet && availSet.has(iso);
             const cls = [
               'opstra-cal-day',
               isSel ? 'is-selected' : '',
               isTod ? 'is-today' : '',
               hasData ? 'has-data' : '',
-              (isWeekend || isFutureStart || isOutOfPayoff) && !isSel ? 'is-muted' : '',
+              (isWeekend || isFutureStart || isBeforeStartPayoff) && !isSel ? 'is-muted' : '',
             ].filter(Boolean).join(' ');
-            cells += '<button type="button" class="' + cls + '" data-cal-iso="' + iso + '"' + (isFutureStart ? ' disabled' : '') + '>' + day + '</button>';
+            cells += '<button type="button" class="' + cls + '" data-cal-iso="' + iso + '"' + ((isFutureStart || isBeforeStartPayoff) ? ' disabled' : '') + '>' + day + '</button>';
           }
           bodyHtml = '<div class="opstra-cal-dows">' + dayHeaders + '</div><div class="opstra-cal-days">' + cells + '</div>';
         } else if (mode === 'months') {
@@ -1673,13 +1706,14 @@
           ).join('') + '</div>';
         }
 
-        const quickYearsHtml = which === 'start'
-          ? '<div class="opstra-cal-quick-years" aria-label="Quick year jump">' +
-              [curYr, curYr - 1, curYr - 2, curYr - 3, curYr - 4, curYr - 5].map(y =>
-                '<button type="button" class="opstra-cal-qy' + (y === year ? ' is-active' : '') + '" data-cal-quick-year="' + y + '">' + y + '</button>'
-              ).join('') +
-            '</div>'
-          : '';
+        const qYears = which === 'start'
+          ? [curYr, curYr - 1, curYr - 2, curYr - 3, curYr - 4, curYr - 5]
+          : [Math.max(2017, Number((minPayoff || today).slice(0, 4))), curYr, curYr + 1, curYr + 2, curYr + 3, curYr + 4].filter((v, i, a) => a.indexOf(v) === i).slice(0, 6);
+        const quickYearsHtml = '<div class="opstra-cal-quick-years" aria-label="Quick year jump">' +
+          qYears.map(y =>
+            '<button type="button" class="opstra-cal-qy' + (y === year ? ' is-active' : '') + '" data-cal-quick-year="' + y + '">' + y + '</button>'
+          ).join('') +
+        '</div>';
 
         pop.innerHTML =
           '<div class="opstra-cal-head">' +
@@ -1703,7 +1737,7 @@
           ? (s?.cursor?.slice(0, 10) || today)
           : (payoffDate || viewExpiry || s?.cursor?.slice(0, 10) || today);
         const [yr, mo] = refIso.split('-').map(Number);
-        activeCalendar = { which, year: yr || 2026, month: (mo || 12) - 1, mode: 'days' };
+        activeCalendar = { which, year: yr || Number(today.slice(0, 4)), month: (mo || Number(today.slice(5, 7))) - 1, mode: 'days' };
         el(which + '-date')?.setAttribute('aria-expanded', 'true');
         renderCalendarPopover();
       }
@@ -1729,7 +1763,7 @@
           if (frameExps.length && (!hasOpen || !frameExps.includes(viewExpiry))) {
             viewExpiry = pickDefaultLoadedExpiry(frameExps, s.cursor);
           }
-          if (!hasOpen || !payoffDate || payoffDate < day || (viewExpiry && payoffDate > viewExpiry)) payoffDate = viewExpiry || '';
+          if (!hasOpen || !payoffDate || payoffDate < day) payoffDate = viewExpiry || '';
           host.dataset.centeredChainKey = '';
           render();
           persist();
@@ -1765,6 +1799,11 @@
         if (exch === 'nse_fo') {
           try {
             const win = resolveArchiveWindow(sym, day, clampedEnd);
+            if (win.outOfRange) {
+              render();
+              msg('Historical archive for ' + sym + ' begins on ' + isoToDDMMYYYY(win.earliestDate) + ' — no data exists for ' + isoToDDMMYYYY(day) + '.', true, true);
+              return;
+            }
             await loadRecorded(sym, win.start, win.end, day);
             const landed = s.cursor.slice(0, 10);
             if (landed !== day) {
@@ -1788,13 +1827,12 @@
           render();
           return;
         }
-        if (maxExp && nextIso > maxExp) {
-          msg('Pay-off Date (' + isoToDDMMYYYY(nextIso) + ') cannot exceed furthest contract Expiry (' + isoToDDMMYYYY(maxExp) + ').', true, true);
-          render();
-          return;
-        }
         payoffDate = nextIso;
-        msg('');
+        if (maxExp && nextIso > maxExp) {
+          msg('Pay-off Date (' + isoToDDMMYYYY(nextIso) + ') is beyond contract expiry (' + isoToDDMMYYYY(maxExp) + ') — showing settled expiry payoff.');
+        } else {
+          msg('');
+        }
         render();
       }
 
@@ -1874,9 +1912,9 @@
         'Iron Butterfly (Debit)': 'Long Iron Fly',
       };
       const SIM_ORDER = {
-        Bullish: ['Long Call', 'Short Put', 'Bull Call Spread', 'Bull Put Spread', 'Call Ratio Back Spread', 'Long Synthetic', 'Range Forward', 'Bullish Butterfly', 'Bullish Condor'],
-        Bearish: ['Long Put', 'Short Call', 'Bear Call Spread', 'Bear Put Spread', 'Put Ratio Back Spread', 'Short Synthetic', 'Risk Reversal', 'Bearish Butterfly', 'Bearish Condor'],
-        Neutral: ['Long Straddle', 'Short Straddle', 'Long Strangle', 'Short Strangle', 'Jade Lizard', 'Reverse Jade Lizard', 'Call Ratio Spread', 'Put Ratio Spread', 'Batman strategy', 'Long Iron Fly', 'Short Iron Fly', 'Long Iron Condor', 'Short Iron Condor', 'Call Butterfly', 'Put Butterfly'],
+        Bullish: ['Long Future', 'Long Call', 'Short Put', 'Bull Call Spread', 'Bull Put Spread', 'Call Ratio Back Spread', 'Long Synthetic', 'Range Forward', 'Bullish Butterfly', 'Bullish Condor'],
+        Bearish: ['Short Future', 'Long Put', 'Short Call', 'Bear Call Spread', 'Bear Put Spread', 'Put Ratio Back Spread', 'Short Synthetic', 'Risk Reversal', 'Bearish Butterfly', 'Bearish Condor'],
+        Neutral: ['Long Straddle', 'Short Straddle', 'Long Strangle', 'Short Strangle', 'Jade Lizard', 'Reverse Jade Lizard', 'Call Ratio Spread', 'Put Ratio Spread', 'Batman Strategy', 'Long Iron Fly', 'Short Iron Fly', 'Long Iron Condor', 'Short Iron Condor', 'Call Butterfly', 'Put Butterfly', 'Call Calendar', 'Put Calendar'],
       };
       const simTplDisplayName = t => SIM_REF_NAMES[t.name] || t.name;
 
@@ -2094,7 +2132,7 @@
       }
 
       function renderExpirySelectOnly() {
-        if (!s || !d || !el('expiry-select')) return;
+        if (!s || !d || !el('expiry-select') || loading) return;
         const curDay = s.cursor.slice(0, 10);
         const frameExps = [...new Set((d.byFrame.get(s.symbol + '|' + s.cursor) || []).filter(q => q.type !== 'FUT').map(q => q.expiry))].sort();
         const loadedExps = frameExps.length ? frameExps : [...new Set(d.contracts.filter(q => q.symbol === s.symbol && q.type !== 'FUT').map(q => q.expiry))].sort();
@@ -2103,24 +2141,28 @@
         if (!viewExpiry || !loadedExps.includes(viewExpiry)) viewExpiry = pickDefaultLoadedExpiry(loadedExps, s.cursor) || displayActive[0] || '';
 
         const activeSet = new Set(displayActive);
-        const todayIso = todayIST();
-        const archiveExps = (historicalExpiries || [])
-          .filter(h => h.iso && h.iso <= todayIso && !activeSet.has(h.iso))
+        const laterExps = (historicalExpiries || [])
+          .filter(h => h.iso && h.iso > curDay && !activeSet.has(h.iso))
+          .sort((a, b) => a.iso.localeCompare(b.iso));
+        const pastExps = (historicalExpiries || [])
+          .filter(h => h.iso && h.iso < curDay && !activeSet.has(h.iso))
           .sort((a, b) => b.iso.localeCompare(a.iso));
 
         const activeHtml = displayActive
           .map(e => '<option value="' + esc(e) + '" ' + (e === viewExpiry ? 'selected' : '') + '>' + esc(isoToOpstraExpiry(e)) + '</option>')
           .join('');
-        if (archiveExps.length) {
-          const prevHtml = archiveExps
+        let html = '<optgroup label="Active Expiries (' + esc(isoToDDMMYYYY(curDay)) + ')">' + activeHtml + '</optgroup>';
+        if (laterExps.length) {
+          html += '<optgroup label="Later &amp; Current Expiries">' + laterExps
             .map(h => '<option value="' + esc(h.iso) + '" ' + (h.iso === viewExpiry ? 'selected' : '') + '>' + esc(isoToOpstraExpiry(h.iso)) + (h.hasMinute ? ' (1m)' : '') + '</option>')
-            .join('');
-          el('expiry-select').innerHTML =
-            '<optgroup label="Active Expiries (' + esc(isoToDDMMYYYY(curDay)) + ')">' + activeHtml + '</optgroup>' +
-            '<optgroup label="Previous Expiries (5-Year Archive)">' + prevHtml + '</optgroup>';
-        } else {
-          el('expiry-select').innerHTML = activeHtml;
+            .join('') + '</optgroup>';
         }
+        if (pastExps.length) {
+          html += '<optgroup label="Previous Expiries (5-Year Archive)">' + pastExps
+            .map(h => '<option value="' + esc(h.iso) + '" ' + (h.iso === viewExpiry ? 'selected' : '') + '>' + esc(isoToOpstraExpiry(h.iso)) + (h.hasMinute ? ' (1m)' : '') + '</option>')
+            .join('') + '</optgroup>';
+        }
+        el('expiry-select').innerHTML = (laterExps.length || pastExps.length) ? html : activeHtml;
       }
 
       async function fetchBestIntradayReplay({ sym, exch, anchorDay = '', preferExpiryIso = '', hasOpenLegs = false, strictAnchor = false }) {
@@ -2148,7 +2190,7 @@
           return null;
         }
 
-        if (anchorDay && anchorDay < recentStart && !(exch === 'bse_fo' && !brokerAuth.connected && anchorDay > '2026-10-23')) {
+        if (anchorDay && anchorDay < recentStart) {
           const rawEnd = addCalendarDays(anchorDay, 4);
           const hitAnchor = await tryWindow(anchorDay, rawEnd > now ? now : rawEnd, preferExpiryIso);
           if (hitAnchor) return hitAnchor;
@@ -2168,9 +2210,11 @@
         if (!strictAnchor && hasLiveApi) {
           try {
             const st = await brokerApi('market-status?' + new URLSearchParams({ underlying: sym, exch }));
-            const pqLatest = st.parquetCoverage?.symbols?.[0]?.latestDate || '2026-10-23';
-            const hitParquet = await tryWindow(addCalendarDays(pqLatest, -3), pqLatest, '');
-            if (hitParquet) return hitParquet;
+            const pqLatest = st.parquetCoverage?.symbols?.[0]?.latestDate;
+            if (pqLatest) {
+              const hitParquet = await tryWindow(addCalendarDays(pqLatest, -3), pqLatest, '');
+              if (hitParquet) return hitParquet;
+            }
           } catch {}
         }
 
@@ -2181,6 +2225,7 @@
         const nextTf = Number(tf);
         if (![1, 5, 15, 30, 1440].includes(nextTf)) return;
         const wasPlaying = Boolean(timer);
+        const prevTf = activeTimeframe;
         pause();
         activeTimeframe = nextTf;
         if (nextTf < 1440) preferredIntradayTf = nextTf;
@@ -2206,7 +2251,7 @@
         if (needIntradayUpgrade) {
           const myTfSeq = ++tfSwitchSeq;
           const sym = s.symbol, exch = fnoExch(), anchorDay = s.cursor.slice(0, 10);
-          const strictHistorical = anchorDay < todayIST() && Boolean(s.events?.length || d.kind === 'daily');
+          const strictHistorical = anchorDay < defaultMinuteStartIST(todayIST());
           msg('Loading 1-minute ' + sym + ' data for ' + isoToDDMMYYYY(anchorDay) + '…', true);
           const res = await fetchBestIntradayReplay({
             sym,
@@ -2233,11 +2278,14 @@
           }
           if (!hasGenuineSubdayBars(d, s)) {
             activeTimeframe = 1440;
-            if (el('timeframe')) el('timeframe').value = '1440';
+          } else {
+            activeTimeframe = prevTf >= base ? prevTf : Math.max(base, 5);
           }
+          if (el('timeframe')) el('timeframe').value = String(activeTimeframe);
           render();
           const isLocalHost = /^(127\.0\.0\.1|localhost)$/i.test(root.location?.hostname || '');
           const hasLiveConn = isLocalHost || Boolean(apiBase) || Boolean(root.IWSMLiveSync?.hasLiveBackend?.());
+          const isIndexSym = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50', 'SENSEX', 'BANKEX'].includes(sym);
           if (!hasLiveConn && anchorDay < defaultMinuteStartIST(todayIST())) {
             msg(
               '5-year 1-minute historical bars (2021–2026) require your local IWSM server (open http://127.0.0.1:4174/strategy-builder.html or connect its URL in the top Live bar). Showing verified daily close on GitHub Pages — use 1 DAY step or switch to today\'s active session for 1-min bars.',
@@ -2245,7 +2293,7 @@
             );
           } else if (exch === 'nse_fo' && !['NIFTY', 'BANKNIFTY'].includes(sym) && anchorDay < defaultMinuteStartIST(todayIST())) {
             msg(
-              'Historical 1-minute bars for expired stock options (' + sym + ' on ' + isoToDDMMYYYY(anchorDay) + ') are not supplied by NSE/Alice Blue; showing verified official NSE daily close (use 1 DAY step). Live 1-minute bars work for ' + sym + ' on today\'s active expiry, and full 5-year 1-minute archives (2021–2026) are available for NIFTY, BANKNIFTY & SENSEX.',
+              'Historical 1-minute bars for expired ' + (isIndexSym ? 'index' : 'stock') + ' options (' + sym + ' on ' + isoToDDMMYYYY(anchorDay) + ') are not supplied by NSE/Alice Blue; showing verified official NSE daily close (use 1 DAY step). Live 1-minute bars work for ' + sym + ' on active sessions, and full 5-year 1-minute archives (2021–2026) are available for NIFTY, BANKNIFTY & SENSEX.',
               true
             );
           } else {
@@ -2261,64 +2309,79 @@
       async function switchExpiry(targetIso) {
         if (!s || !d || !targetIso) return;
         pause();
+        tfSwitchSeq++;
         const myExpSeq = ++expirySwitchSeq;
-        const alreadyOnDay = (d.byFrame.get(s.symbol + '|' + s.cursor) || []).some(q => q.expiry === targetIso && q.type !== 'FUT');
+        const curDay = s.cursor.slice(0, 10);
+        const now = todayIST();
+        const isDistantArchiveJump = targetIso < curDay || (targetIso > addCalendarDays(curDay, 90) && (userPinnedHistoricalDate || curDay < defaultMinuteStartIST(now)));
+        const alreadyOnDay = !isDistantArchiveJump && (d.byFrame.get(s.symbol + '|' + s.cursor) || []).some(q => q.expiry === targetIso && q.type !== 'FUT');
         const hasOpenPos = P.valuation(d, s).positions.some(p => !p.closed);
         if (alreadyOnDay) {
           viewExpiry = targetIso;
           if (!hasOpenPos && !payoffDate) payoffDate = targetIso;
           chainPage = 1;
           host.dataset.centeredChainKey = '';
+          msg('');
           render();
           return;
         }
-        const anyFrameInLoaded = P.frames(d, s).find(t => (d.byFrame.get(s.symbol + '|' + t) || []).some(q => q.expiry === targetIso && q.type !== 'FUT'));
+        const anyFrameInLoaded = !isDistantArchiveJump && P.frames(d, s).find(t => (d.byFrame.get(s.symbol + '|' + t) || []).some(q => q.expiry === targetIso && q.type !== 'FUT'));
         if (anyFrameInLoaded) {
           viewExpiry = targetIso;
           if (!hasOpenPos && !payoffDate) payoffDate = targetIso;
           chainPage = 1;
           host.dataset.centeredChainKey = '';
+          msg('');
           change(P.advance(d, s, anyFrameInLoaded));
           return;
         }
 
-        const exch = fnoExch(), sym = s.symbol, prevCursor = s.cursor, curDay = prevCursor.slice(0, 10), code = isoToBrokerCode(targetIso);
-        const isListedOnCurDay = availableExpiries.includes(targetIso) && targetIso >= curDay;
-        const isJumpingToPreviousExpiry = targetIso < curDay || (!isListedOnCurDay && targetIso <= todayIST());
+        const exch = fnoExch(), sym = s.symbol, code = isoToBrokerCode(targetIso);
+        const isListedOnCurDay = availableExpiries.includes(targetIso) && targetIso >= curDay && !isDistantArchiveJump;
+        const isReturningToLive = targetIso > now && curDay < defaultMinuteStartIST(now);
+        const isJumpingToArchiveExpiry = !isReturningToLive && (targetIso < curDay || !isListedOnCurDay);
         let reqStart = curDay;
-        let reqEnd = targetIso < addCalendarDays(curDay, 6) ? targetIso : addCalendarDays(curDay, 6) > todayIST() ? todayIST() : addCalendarDays(curDay, 6);
+        let reqEnd = targetIso < addCalendarDays(curDay, 6) ? targetIso : addCalendarDays(curDay, 6) > now ? now : addCalendarDays(curDay, 6);
         let landDay = curDay;
 
-        if (isJumpingToPreviousExpiry) {
+        if (isReturningToLive) {
+          userPinnedHistoricalDate = false;
+          reqStart = defaultMinuteStartIST(now);
+          reqEnd = now;
+          landDay = '';
+        } else if (isJumpingToArchiveExpiry) {
           userPinnedHistoricalDate = true;
           const histMeta = (historicalExpiries || []).find(h => h.iso === targetIso);
           const expEnd = histMeta?.lastDate && histMeta.lastDate <= targetIso ? histMeta.lastDate : targetIso;
           const rawStart = addCalendarDays(expEnd, -6);
-          reqEnd = expEnd > todayIST() ? todayIST() : expEnd;
+          reqEnd = expEnd > now ? now : expEnd;
           reqStart = histMeta?.firstDate && histMeta.firstDate > rawStart ? histMeta.firstDate : rawStart;
           if (reqStart > reqEnd) reqStart = reqEnd;
           landDay = reqStart;
         }
 
         const reqGen = ++generation;
+        const preserveExisting = !isJumpingToArchiveExpiry && !isReturningToLive;
         chainRows = [];
         el('chain-body').innerHTML = '<tr><td colspan="11" class="opstra-empty">Loading ' + esc(sym + ' ' + isoToOpstraExpiry(targetIso)) + '…</td></tr>';
         try {
           const keepTf = activeTimeframe;
           const j = await brokerApi('replay?' + new URLSearchParams({ underlying: sym, exch, expiry: code, start: reqStart, end: reqEnd }));
           if (myExpSeq !== expirySwitchSeq || reqGen !== generation) return;
-          adopt(j.dataset, null, null, !isJumpingToPreviousExpiry, false, landDay);
+          adopt(j.dataset, null, null, preserveExisting, false, landDay);
           viewExpiry = targetIso;
-          payoffDate = targetIso;
+          if (!hasOpenPos || !preserveExisting) payoffDate = targetIso;
           chainPage = 1;
-          if (d.kind !== 'daily' && keepTf < 1440) activeTimeframe = keepTf;
+          if (d.kind !== 'daily' && hasGenuineSubdayBars(d, s) && keepTf < 1440) activeTimeframe = keepTf;
           host.dataset.centeredChainKey = '';
           expirySyncKey = '';
           syncAvailableExpiries(true).catch(() => {});
           render();
           persist();
-          if (isJumpingToPreviousExpiry) {
+          if (isJumpingToArchiveExpiry) {
             msg('Loaded historical expiry ' + isoToOpstraExpiry(targetIso) + ' (' + isoToDDMMYYYY(s.cursor.slice(0, 10)) + ').');
+          } else {
+            msg('');
           }
         } catch (err) {
           if (myExpSeq !== expirySwitchSeq) return;
@@ -2431,9 +2494,9 @@
         el('sim-clock').textContent = formatOpstraClock(s.cursor);
         el('chain-title').textContent = (viewExpiry ? isoToOpstraExpiry(viewExpiry) : s.symbol) + ' - Option Chain';
 
-        const isDailyOnly = d.kind === 'daily' || d.metadata?.resolution === 'daily close';
+        const isDailyOnly = d.kind === 'daily' || d.metadata?.resolution === 'daily close' || !hasGenuineSubdayBars(d, s);
         const effTf = isDailyOnly ? 1440 : activeTimeframe;
-        const playback = root.IWSMSimulatorPlayback.describe({ kind: d.kind, frames, cursor: s.cursor, exchange: exch, base, activeTimeframe: effTf });
+        const playback = root.IWSMSimulatorPlayback.describe({ kind: isDailyOnly ? 'daily' : d.kind, frames, cursor: s.cursor, exchange: exch, base, activeTimeframe: effTf });
 
         el('timeframe').value = String([1, 5, 15, 30, 1440].includes(effTf) ? effTf : 5);
         el('timeframe').disabled = false;
@@ -2444,6 +2507,7 @@
         const capFwdDay = viewExpiry && viewExpiry >= curDayForBtn ? (viewExpiry < todayIST() ? viewExpiry : todayIST()) : todayIST();
         const canExtendFwd = curDayForBtn < capFwdDay;
         const canExtendBack = curDayForBtn > '2021-10-19';
+        const isHistStockDaily = isDailyOnly && curDayForBtn < defaultMinuteStartIST(todayIST()) && !['NIFTY', 'BANKNIFTY', 'SENSEX'].includes(s.symbol);
         host.querySelectorAll('[data-mins]').forEach(b => {
           const n = +b.dataset.mins, amount = Math.abs(n);
           const needsIntradayUpgrade = amount !== 1440 && !hasGenuineSubdayBars(d, s);
@@ -2451,21 +2515,42 @@
           const canDayUpgrade = amount === 1440 && uniqueDays.size < 2 && canExtend;
           const atBoundary = !needsIntradayUpgrade && !canDayUpgrade && !canExtend && frames.length >= 1 && (n < 0 ? s.cursor === frames[0] : s.cursor === frames.at(-1));
           const finerThanSource = !needsIntradayUpgrade && d.kind === 'intraday' && frames.length >= 2 && amount !== 1440 && amount < base;
-          b.disabled = atBoundary || finerThanSource;
+          const noHistMinutes = amount !== 1440 && isHistStockDaily;
+          b.disabled = atBoundary || finerThanSource || noHistMinutes;
+          b.title = noHistMinutes ? 'Historical 1-minute bars unavailable for this stock date — use 1 DAY step' : '';
           b.setAttribute('aria-label', (n < 0 ? 'Back ' : 'Forward ') + (amount === 1440 ? '1 day' : amount + ' minutes'));
         });
         el('btn-play').disabled = !playback.canPlay;
         if (!timer) el('btn-play').textContent = playback.restart ? '↻ REPLAY' : '▶ PLAY';
         el('btn-fut-buy').disabled = el('btn-fut-sell').disabled = !future;
+        if (el('basis-toggle')) {
+          el('basis-toggle').disabled = !future;
+          if (!future && basis === 'future') {
+            basis = 'spot';
+            el('basis-toggle').checked = false;
+          }
+        }
 
         const hasPositions = v.positions.length > 0;
         const midSec = el('middle-section');
         if (midSec) midSec.hidden = !hasPositions;
+        if (!hasPositions) {
+          if (el('positions-list')) el('positions-list').innerHTML = '';
+          if (el('pos-delta')) el('pos-delta').textContent = '—';
+          if (el('pos-theta')) el('pos-theta').textContent = '—';
+          if (el('pos-gamma')) el('pos-gamma').textContent = '—';
+          if (el('pos-vega')) el('pos-vega').textContent = '—';
+          if (el('metric-totalpnl')) { el('metric-totalpnl').textContent = '₹ 0'; el('metric-totalpnl').className = ''; }
+          if (el('strip-pnl')) { el('strip-pnl').textContent = '₹ 0'; el('strip-pnl').className = ''; }
+          if (s.events?.length && s.events[0]?.at && s.cursor < s.events[0].at && !el('status')?.classList.contains('is-error')) {
+            msg('Clock (' + formatOpstraClock(s.cursor) + ') is earlier than your first trade entry (' + formatOpstraClock(s.events[0].at) + ') — step forward to inspect open positions.');
+          }
+        }
 
         if (hasPositions) {
           el('positions-list').innerHTML = v.positions.map((p, i) => {
             const lots = p.closed ? p.lots : p.remainingLots;
-            const pnlVal = p.closed ? p.realized : p.pnl;
+            const pnlVal = p.closed ? p.realized : ((p.pnl ?? 0) + (p.realized ?? 0));
             const pnlCls = (pnlVal ?? 0) > 0.005 ? 'opstra-val-gain' : (pnlVal ?? 0) < -0.005 ? 'opstra-val-loss' : '';
             const sideChip = '<span class="opstra-leg-badge ' + (p.side === 1 ? 'is-buy' : 'is-sell') + '">' + (p.side === 1 ? 'B' : 'S') + '</span>';
             const label = lots + 'x ' + isoToOpstraExpiry(p.expiry) + ' ' + (p.type === 'FUT' ? 'FUTURES' : p.strike + p.type);
@@ -2491,18 +2576,19 @@
           }).join('');
 
           const risk = a.risk, mixedEst = a.mixedExpiryEstimate;
+          const beDigits = (Number.isFinite(spot) && spot < 100) ? 2 : 1;
           if (risk?.available) {
             el('metric-maxprofit').textContent = moneySigned(risk.maxProfit);
             el('metric-maxprofit').className = risk.maxProfit > 0 ? 'opstra-val-gain' : '';
             el('metric-maxloss').textContent = risk.maxLoss === Infinity ? '₹ Undefined' : moneySigned(risk.maxLoss ? -Math.abs(risk.maxLoss) : 0);
             el('metric-maxloss').className = risk.maxLoss > 0 && risk.maxLoss !== Infinity ? 'opstra-val-loss' : '';
-            el('metric-breakevens').textContent = risk.breaks?.length ? risk.breaks.map(x => Number(x).toFixed(1)).join(' - ') : '—';
+            el('metric-breakevens').textContent = risk.breaks?.length ? risk.breaks.map(x => Number(x).toFixed(beDigits)).join(' - ') : '—';
           } else if (mixedEst) {
             el('metric-maxprofit').textContent = moneySigned(mixedEst.maxProfit);
             el('metric-maxprofit').className = mixedEst.maxProfit > 0 ? 'opstra-val-gain' : '';
             el('metric-maxloss').textContent = mixedEst.maxLoss === Infinity ? '₹ Undefined' : moneySigned(-Math.abs(mixedEst.maxLoss));
             el('metric-maxloss').className = mixedEst.maxLoss > 0 && mixedEst.maxLoss !== Infinity ? 'opstra-val-loss' : '';
-            el('metric-breakevens').textContent = mixedEst.breaks?.length ? mixedEst.breaks.map(x => Number(x).toFixed(1)).join(' - ') : '—';
+            el('metric-breakevens').textContent = mixedEst.breaks?.length ? mixedEst.breaks.map(x => Number(x).toFixed(beDigits)).join(' - ') : '—';
           } else {
             el('metric-maxprofit').textContent = '—';
             el('metric-maxloss').textContent = '—';
@@ -2650,7 +2736,7 @@
           'Add Position',
           '<p class="opstra-ticket-sub"><strong>' + esc(s.symbol + ' ' + isoToOpstraExpiry(q.expiry) + ' ' + (q.type === 'FUT' ? 'FUT' : q.strike + q.type)) + '</strong></p>' +
             '<form class="opstra-simple-ticket">' +
-            '<label class="opstra-outlined-field"><span>Enter Entry Price</span><input name="premium" type="number" min="0" step="0.05" value="' + q.close + '" required></label>' +
+            '<label class="opstra-outlined-field"><span>Enter Entry Price</span><input name="premium" type="number" min="0" step="0.01" value="' + q.close + '" required></label>' +
             '<div class="opstra-ticket-row">' +
             '<div class="opstra-side-seg">' +
             '<button type="button" data-side="1">BUY</button>' +
@@ -2718,8 +2804,8 @@
             '<input name="lots" type="number" min="1" max="1000" value="' + p.remainingLots + '" required>' +
             '<button type="button" data-lots="1" aria-label="Increase lots">+</button>' +
             '</div></div>' +
-            '<label class="opstra-underline-field"><input name="entryPrice" type="number" min="0" step="0.05" value="' + p.entry + '" required><span>Modify Entry Price</span></label>' +
-            '<label class="opstra-underline-field"><input name="exitPrice" type="number" min="0" step="0.05" value="" placeholder="Leave empty to stay open"><span>Enter Exit Price</span></label>' +
+            '<label class="opstra-underline-field"><input name="entryPrice" type="number" min="0" step="0.01" value="' + p.entry + '" required><span>Modify Entry Price</span></label>' +
+            '<label class="opstra-underline-field"><input name="exitPrice" type="number" min="0" step="0.01" value="" placeholder="Leave empty to stay open"><span>Enter Exit Price</span></label>' +
             '<div class="opstra-edit-foot">' +
             '<button type="submit">MODIFY POSITION</button>' +
             '<button type="button" class="opstra-btn-close-red" data-close-modal="1">CLOSE</button>' +
@@ -2776,7 +2862,7 @@
             '<div class="opstra-exit-grid">' +
             '<label class="opstra-outlined-field"><span>ENTRY PRICE</span><input type="text" value="' + trimZero(p.entry, 2) + '" readonly></label>' +
             '<label class="opstra-outlined-field"><span>CURRENT NO. OF LOTS</span><input type="text" value="' + p.remainingLots + '" readonly></label>' +
-            '<label class="opstra-outlined-field"><span>EXIT PRICE</span><input name="exitPrice" type="number" min="0" step="0.05" value="' + (Number.isFinite(p.mark) ? p.mark : '') + '" required></label>' +
+            '<label class="opstra-outlined-field"><span>EXIT PRICE</span><input name="exitPrice" type="number" min="0" step="0.01" value="' + (Number.isFinite(p.mark) ? p.mark : '') + '" required></label>' +
             '<div class="opstra-exit-lots"><small>NO. OF LOTS TO EXIT</small><div class="opstra-stepper">' +
             '<button type="button" data-lots="-1" aria-label="Decrease exit lots">−</button>' +
             '<input name="lots" type="number" min="1" max="' + p.remainingLots + '" value="' + p.remainingLots + '" required>' +
@@ -2994,16 +3080,29 @@
 
       async function switchInstrument(value) {
         if (!s || !d) return;
-        const choice = instrumentChoice(value), cursorDay = s.cursor.slice(0, 10);
+        const rawChoice = instrumentChoice(value), cursorDay = s.cursor.slice(0, 10);
+        const choice = rawChoice.symbol === 'TATAMOTORS' ? { ...rawChoice, symbol: 'TMPV' } : rawChoice;
         const mySwitch = ++switchSeq;
+        tfSwitchSeq++;
+        expirySwitchSeq++;
         loading = true;
         if (el('symbol-search')) el('symbol-search').disabled = true;
+        if (el('symbol-select')) el('symbol-select').disabled = true;
         pause();
+        const isDifferentSymbol = choice.symbol !== s.symbol || choice.exchange !== fnoExch();
+        if (isDifferentSymbol) {
+          historicalExpiries = [];
+          historicalExpKey = '';
+          availableExpiries = [];
+          expirySyncKey = '';
+          chainRows = [];
+          if (el('expiry-select')) el('expiry-select').innerHTML = '<option value="">Loading ' + esc(choice.symbol) + ' expiries…</option>';
+          if (el('chain-body')) el('chain-body').innerHTML = '<tr><td colspan="11" class="opstra-empty">Loading ' + esc(choice.symbol) + ' option chain…</td></tr>';
+        }
         msg('Loading ' + choice.symbol + ' option chain…', true);
         const request = ++generation;
         try {
           const now = todayIST(), defaultStart = defaultMinuteStartIST(now);
-          const isDifferentSymbol = choice.symbol !== s.symbol || choice.exchange !== fnoExch();
           // Preserve historical date ONLY if user explicitly picked a past date (< defaultStart)!
           const keepHistoricalDay = userPinnedHistoricalDate && cursorDay && cursorDay < defaultStart;
           let reqStart = keepHistoricalDay ? cursorDay : defaultStart;
@@ -3086,20 +3185,44 @@
         generation++;
         pause();
         await saveQueue.catch(() => {});
-        const rows = db ? await db.list() : [];
+        let rows = db ? await db.list() : [];
+        const renderSavedListHtml = list =>
+          list.map((x, i) =>
+            '<div class="opstra-saved-row" style="display:flex;gap:6px;align-items:center;">' +
+            '<button type="button" class="opstra-saved-item" data-study="' + i + '" style="flex:1;text-align:left;">' + esc(x.name) + '</button>' +
+            '<button type="button" class="opstra-btn-close-red" data-del-study="' + i + '" aria-label="Delete ' + esc(x.name) + '" title="Delete saved simulation" style="padding:6px 10px;min-width:auto;">×</button>' +
+            '</div>'
+          ).join('') || '<p class="opstra-empty">No saved simulations yet.</p>';
         const dom = dialog(
           'Saved Simulations',
-          '<div class="opstra-saved-list">' +
-            (rows.map((x, i) => '<button type="button" class="opstra-saved-item" data-study="' + i + '">' + esc(x.name) + '</button>').join('') || '<p class="opstra-empty">No saved simulations yet.</p>') +
+          '<div class="opstra-saved-list" id="opstra-saved-list-body">' +
+            renderSavedListHtml(rows) +
             '</div>' +
             '<div class="opstra-data-actions">' +
+            '<button type="button" id="opstra-modal-custom-new">Custom Date Range…</button>' +
             '<button type="button" id="opstra-modal-export">Export Current JSON</button>' +
             '<label class="opstra-btn-outline opstra-file-lbl">Import JSON<input type="file" id="opstra-modal-restore" accept=".json" hidden></label>' +
             '</div>'
         );
-        dom.onclick = guard(e => {
-          if (e.target.dataset.study !== undefined) { restore(rows[+e.target.dataset.study]); close(); }
+        dom.onclick = guard(async e => {
+          const delBtn = e.target.closest('[data-del-study]');
+          if (delBtn && db?.remove) {
+            const idx = +delBtn.dataset.delStudy;
+            const target = rows[idx];
+            const delId = target?.session?.id ?? target?.id;
+            if (delId != null) {
+              await db.remove(delId);
+              rows = await db.list();
+              const listBox = dom.querySelector('#opstra-saved-list-body');
+              if (listBox) listBox.innerHTML = renderSavedListHtml(rows);
+            }
+            return;
+          }
+          const loadBtn = e.target.closest('[data-study]');
+          if (loadBtn) { restore(rows[+loadBtn.dataset.study]); close(); }
         });
+        const customNewBtn = dom.querySelector('#opstra-modal-custom-new');
+        if (customNewBtn) customNewBtn.onclick = () => { close(); newSimulation(fnoExch() + '|' + (s?.symbol || 'NIFTY')); };
         const expBtn = dom.querySelector('#opstra-modal-export');
         if (expBtn) expBtn.onclick = () => { if (s) download('iwsm-simulation.json', JSON.stringify(serial())); };
         const resIn = dom.querySelector('#opstra-modal-restore');
@@ -3206,12 +3329,20 @@
           const nav = e.target.closest('[data-cal-nav]');
           if (nav && activeCalendar) {
             const delta = +nav.dataset.calNav;
+            const tod = todayIST();
+            const curYear = Number(tod.slice(0, 4)), curMonthIdx = Number(tod.slice(5, 7)) - 1;
+            const maxY = activeCalendar.which === 'payoff' ? curYear + 5 : curYear;
             if (activeCalendar.mode === 'days') {
               activeCalendar.month += delta;
               if (activeCalendar.month < 0) { activeCalendar.month = 11; activeCalendar.year--; }
               if (activeCalendar.month > 11) { activeCalendar.month = 0; activeCalendar.year++; }
+              if (activeCalendar.year < 2017) { activeCalendar.year = 2017; activeCalendar.month = 0; }
+              if (activeCalendar.year > maxY) { activeCalendar.year = maxY; activeCalendar.month = activeCalendar.which === 'start' ? curMonthIdx : 11; }
+              if (activeCalendar.which === 'start' && activeCalendar.year === curYear && activeCalendar.month > curMonthIdx) {
+                activeCalendar.month = curMonthIdx;
+              }
             } else if (activeCalendar.mode === 'months' || activeCalendar.mode === 'years') {
-              activeCalendar.year += delta;
+              activeCalendar.year = Math.max(2017, Math.min(maxY, activeCalendar.year + delta));
             }
             renderCalendarPopover();
             return;
@@ -3366,11 +3497,12 @@
         const p = P.valuation(d, s).positions[+node.dataset.position];
         if (!p) return;
         const act = node.dataset.act;
-        if (act === 'toggle') { editAtCursor(); change(P.toggle(d, s, p.id, p.enabled === false)); }
-        else if (act === 'edit') editLegDialog(p);
-        else if (act === 'reverse') { editAtCursor(); change(P.modify(d, s, p.id, { side: -p.side })); }
+        if (act === 'toggle') { if (p.closed) return; editAtCursor(); change(P.toggle(d, s, p.id, p.enabled === false)); }
+        else if (act === 'edit') { if (p.closed) return; editLegDialog(p); }
+        else if (act === 'reverse') { if (p.closed) return; editAtCursor(); change(P.modify(d, s, p.id, { side: -p.side })); }
         else if (act === 'remove') { editAtCursor(); change(P.remove(d, s, p.id)); }
         else if (act === 'risk') {
+          if (p.closed) return;
           if (p.expiry < s.cursor.slice(0, 10)) {
             const at = P.frames(d, s).filter(t => t.slice(0, 10) <= p.expiry && d.records.has([s.symbol, t, p.expiry, p.type, p.type === 'FUT' ? 0 : p.strike].join('|'))).at(-1);
             if (!at) throw Error('Return to an observed quote before expiry to exit.');
@@ -3445,6 +3577,9 @@
       });
 
       document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && activeCalendar) { closeCalendars(); render(); }
+      });
       root.addEventListener('hashchange', pause);
 
       // Startup Hydration

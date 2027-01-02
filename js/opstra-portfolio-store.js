@@ -53,7 +53,7 @@
       exit: exitPx,
       iv: Number.isFinite(Number(raw.iv)) && Number(raw.iv) > 0 ? Number(raw.iv) : null,
       enabled: raw.enabled !== false,
-      closed: Boolean(raw.closed) || exitPx > 0,
+      closed: Boolean(raw.closed),
     };
   }
 
@@ -172,6 +172,7 @@
     if (!idSet.size) return list();
     let all = list();
     const now = Date.now();
+    let cloneIds = {};
     if (action === 'delete') {
       all = all.filter(t => !idSet.has(t.id));
     } else if (action === 'move' && VALID_BUCKETS.has(target)) {
@@ -199,9 +200,11 @@
       let bump = 1;
       for (const t of all) {
         if (!idSet.has(t.id)) continue;
+        const cid = uid('trd');
+        cloneIds[t.id] = cid;
         clones.push(normalizeTrade({
           ...JSON.parse(JSON.stringify(t)),
-          id: uid('trd'),
+          id: cid,
           createdAt: root.IWSMOpstraFeed?.nowISTStamp() || t.createdAt,
           updatedAt: now + bump++,
         }));
@@ -209,7 +212,7 @@
       all = [...clones, ...all];
     }
     writeLocal(all);
-    backendPost('bulk', { action, ids: [...idSet], target });
+    backendPost('bulk', { action, ids: [...idSet], target, ...(Object.keys(cloneIds).length ? { cloneIds } : {}) });
     return all;
   }
 
@@ -222,12 +225,18 @@
     const incoming = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.trades) ? parsed.trades : [];
     if (!incoming.length) throw Error('No valid trades found in file.');
     const map = new Map(list().map(t => [t.id, t]));
+    const importedTrades = [];
     for (const raw of incoming) {
       const nt = normalizeTrade(raw);
-      if (nt.legs.length) map.set(nt.id, nt);
+      if (nt.legs.length) {
+        map.set(nt.id, nt);
+        importedTrades.push(nt);
+      }
     }
+    if (!importedTrades.length) throw Error('No trades with valid legs found in file.');
     const merged = [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt);
     writeLocal(merged);
+    for (const nt of importedTrades) backendPost('save', { trade: nt });
     return merged.length;
   }
 

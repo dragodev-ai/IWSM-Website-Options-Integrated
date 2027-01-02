@@ -103,11 +103,11 @@
     <p style="margin:0;color:var(--muted);">Verify Open Graph (1200×630), X/Twitter Summary Large Image, LinkedIn, WhatsApp, and Google Search snippets for every IWSM page.</p>
 
     <div class="controls" id="sp-tabs" role="tablist" aria-label="Select page to preview">
-      <button type="button" class="tab-btn is-active" data-page="home">Home (index.html)</button>
-      <button type="button" class="tab-btn" data-page="lab">Strategy Lab</button>
-      <button type="button" class="tab-btn" data-page="market">Market Analysis &amp; Charts</button>
-      <button type="button" class="tab-btn" data-page="reviews">Student Reviews</button>
-      <button type="button" class="tab-btn" data-page="terms">Terms &amp; Policies</button>
+      <button type="button" class="tab-btn is-active" data-page="home" role="tab" aria-selected="true">Home (index.html)</button>
+      <button type="button" class="tab-btn" data-page="lab" role="tab" aria-selected="false">Strategy Lab</button>
+      <button type="button" class="tab-btn" data-page="market" role="tab" aria-selected="false">Market Analysis &amp; Charts</button>
+      <button type="button" class="tab-btn" data-page="reviews" role="tab" aria-selected="false">Student Reviews</button>
+      <button type="button" class="tab-btn" data-page="terms" role="tab" aria-selected="false">Terms &amp; Policies</button>
       <button type="button" class="cta-primary" id="sp-copy" style="margin-left:auto;">Copy Share URL</button>
     </div>
 
@@ -163,7 +163,7 @@
       <a href="tel:+918107911127" style="color:inherit;">+91 81079 11127</a> ·
       <a href="mailto:iwsm.official.global@gmail.com" style="color:inherit;">iwsm.official.global@gmail.com</a> ·
       <a href="terms.html" style="color:inherit;">Terms &amp; Privacy</a> ·
-      <a href="#cookies" data-cookie-settings style="color:inherit;">Cookie Settings</a>
+      <a href="terms.html#cookies" data-cookie-settings style="color:inherit;">Cookie Settings</a>
     </span>
   </footer>
 
@@ -211,7 +211,9 @@
         document.getElementById('serp-title').textContent = p.title;
         document.getElementById('serp-desc').textContent = p.desc;
         for (const b of document.querySelectorAll('#sp-tabs .tab-btn')) {
-          b.classList.toggle('is-active', b.dataset.page === key);
+          const isAct = b.dataset.page === key;
+          b.classList.toggle('is-active', isAct);
+          b.setAttribute('aria-selected', String(isAct));
         }
       };
 

@@ -47,8 +47,8 @@
       for (const key in total) total[key] += row.greeks[key] * row.units * row.side;
     }
     const payoffDate = Object.prototype.hasOwnProperty.call(options, 'payoffDate') ? options.payoffDate : expiry;
-    if (typeof payoffDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(payoffDate) || !Number.isFinite(Date.parse(payoffDate + 'T00:00:00Z')) || new Date(payoffDate + 'T00:00:00Z').toISOString().slice(0, 10) !== payoffDate || payoffDate < s.cursor.slice(0, 10) || payoffDate > maxExpiry) throw Error('Choose a valid pay-off date from the replay date through the open contract expiry.');
-    const isExpiryPayoff = payoffDate === expiry;
+    if (typeof payoffDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(payoffDate) || !Number.isFinite(Date.parse(payoffDate + 'T00:00:00Z')) || new Date(payoffDate + 'T00:00:00Z').toISOString().slice(0, 10) !== payoffDate || payoffDate < s.cursor.slice(0, 10)) throw Error('Choose a valid pay-off date on or after the replay date.');
+    const isExpiryPayoff = payoffDate >= expiry;
     const at = Date.parse(payoffDate + 'T15:30:00+05:30'), curve = [];
     const optStrikes = positions.filter(p => p.type !== 'FUT' && finite(p.strike) && p.strike > 0).map(p => p.strike);
     const maxStrikeDist = optStrikes.length ? Math.max(...optStrikes.map(k => Math.abs(k - spot))) : 0;
@@ -126,13 +126,23 @@
         const expMetrics = !mixed
           ? E.metrics({spot, lotSize:1, iv:models.find(model => model.p.type !== 'FUT' && valid(model))?.iv * 100 || 18, rate:rate * 100, dividend:q * 100, legs:positions.map(p => ({enabled:true, type:p.type, side:p.side, lots:p.remainingUnits, strike:p.strike, premium:p.entry, days:days(p)}))})
           : null;
+        // Detect asymptotic upside/downside slope for mixed-expiry strategies so unlimited positions report Infinity (Undefined)
+        let slopeUp = 0, slopeDown = 0;
+        for (const p of positions) {
+          const u = p.side * p.remainingUnits;
+          if (p.type === 'FUT') { slopeUp += u; slopeDown -= u; }
+          else if (p.type === 'CE') { slopeUp += u; }
+          else if (p.type === 'PE') { slopeDown += u; }
+        }
+        const rawMaxP = expMetrics ? expMetrics.maxProfit : (slopeUp > 1e-9 || slopeDown > 1e-9 ? Infinity : Math.max(...expVals));
+        const rawMaxL = expMetrics ? expMetrics.maxLoss : (slopeUp < -1e-9 ? Infinity : Math.max(0, -Math.min(...expVals)));
         mixedExpiryEstimate = {
-          maxProfit: expMetrics ? expMetrics.maxProfit : Math.max(...expVals),
-          maxLoss: expMetrics ? expMetrics.maxLoss : Math.max(0, -Math.min(...expVals)),
+          maxProfit: rawMaxP,
+          maxLoss: rawMaxL,
           breaks: curveBreakevens(curve),
           label: !isExpiryPayoff
             ? 'Model curve at selected pay-off date (' + payoffDate + ')'
-            : 'Model estimate across ±15% range at earliest expiry (' + expiry + ')',
+            : 'Model estimate at pay-off date (' + payoffDate + ')',
         };
       }
     }

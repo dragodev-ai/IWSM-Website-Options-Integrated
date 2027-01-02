@@ -54,23 +54,23 @@
   };
 
   const DIVERGING_BUCKETS = [
-    { id: 0, label: '≤ -3%', min: -Infinity, max: -3.0, light: '#c92a2a', dark: '#b91c1c' },
-    { id: 1, label: '-2%', min: -3.0, max: -1.5, light: '#e03e3e', dark: '#dc2626' },
-    { id: 2, label: '-1%', min: -1.5, max: -0.35, light: '#ef7a7a', dark: '#991b1b' },
+    { id: 0, label: '≤ -3%', min: -Infinity, max: -3.0, light: '#991b1b', dark: '#991b1b' },
+    { id: 1, label: '-2%', min: -3.0, max: -1.5, light: '#b91c1c', dark: '#b91c1c' },
+    { id: 2, label: '-1%', min: -1.5, max: -0.35, light: '#c81e1e', dark: '#991b1b' },
     { id: 3, label: '0%', min: -0.35, max: 0.35, light: '#c4c7cc', dark: '#273449', neutral: true },
-    { id: 4, label: '+1%', min: 0.35, max: 1.5, light: '#44b77b', dark: '#15803d' },
-    { id: 5, label: '+2%', min: 1.5, max: 3.0, light: '#159655', dark: '#16a34a' },
-    { id: 6, label: '≥ +3%', min: 3.0, max: Infinity, light: '#0a6c3c', dark: '#065f46' },
+    { id: 4, label: '+1%', min: 0.35, max: 1.5, light: '#15803d', dark: '#15803d' },
+    { id: 5, label: '+2%', min: 1.5, max: 3.0, light: '#116c34', dark: '#15803d' },
+    { id: 6, label: '≥ +3%', min: 3.0, max: Infinity, light: '#0a5c32', dark: '#065f46' },
   ];
 
   const WIDE_DIVERGING_BUCKETS = [
-    { id: 0, label: '≤ -50%', min: -Infinity, max: -50, light: '#c92a2a', dark: '#b91c1c' },
-    { id: 1, label: '-25%', min: -50, max: -20, light: '#e03e3e', dark: '#dc2626' },
-    { id: 2, label: '-10%', min: -20, max: -5, light: '#ef7a7a', dark: '#991b1b' },
+    { id: 0, label: '≤ -50%', min: -Infinity, max: -50, light: '#991b1b', dark: '#991b1b' },
+    { id: 1, label: '-25%', min: -50, max: -20, light: '#b91c1c', dark: '#b91c1c' },
+    { id: 2, label: '-10%', min: -20, max: -5, light: '#c81e1e', dark: '#991b1b' },
     { id: 3, label: '0%', min: -5, max: 5, light: '#c4c7cc', dark: '#273449', neutral: true },
-    { id: 4, label: '+10%', min: 5, max: 20, light: '#44b77b', dark: '#15803d' },
-    { id: 5, label: '+25%', min: 20, max: 50, light: '#159655', dark: '#16a34a' },
-    { id: 6, label: '≥ +50%', min: 50, max: Infinity, light: '#0a6c3c', dark: '#065f46' },
+    { id: 4, label: '+10%', min: 5, max: 20, light: '#15803d', dark: '#15803d' },
+    { id: 5, label: '+25%', min: 20, max: 50, light: '#116c34', dark: '#15803d' },
+    { id: 6, label: '≥ +50%', min: 50, max: Infinity, light: '#0a5c32', dark: '#065f46' },
   ];
 
   const RVOL_BUCKETS = [
@@ -626,17 +626,19 @@
       return prefs.sizeBy.startsWith('marketCap') ? 1e8 : 1;
     }
 
-    function populateSectorIndustryDropdowns() {
+    function populateSectorIndustryDropdowns(preserveIndustry = true) {
       const all = [...allUniverseSecurities.values()];
       const sectors = [...new Set(all.map(s => s.sector).filter(Boolean))].sort();
-      const industries = [...new Set(all.map(s => s.industry).filter(Boolean))].sort();
       const secSel = el('filter-sector');
       const indSel = el('filter-industry');
       const prevSec = secSel.value;
-      const prevInd = indSel.value;
+      const prevInd = preserveIndustry ? indSel.value : '';
       secSel.innerHTML = '<option value="">All Sectors (' + sectors.length + ')</option>' + sectors.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
-      indSel.innerHTML = '<option value="">All Industries (' + industries.length + ')</option>' + industries.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
       if (sectors.includes(prevSec)) secSel.value = prevSec;
+      const activeSec = secSel.value;
+      const indPool = activeSec ? all.filter(s => s.sector === activeSec) : all;
+      const industries = [...new Set(indPool.map(s => s.industry).filter(Boolean))].sort();
+      indSel.innerHTML = '<option value="">All Industries (' + industries.length + ')</option>' + industries.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
       if (industries.includes(prevInd)) indSel.value = prevInd;
     }
 
@@ -739,7 +741,11 @@
         if (m && mons[m[2].toLowerCase()] !== undefined) {
           const utcMs = Date.UTC(+m[3], mons[m[2].toLowerCase()], +m[1], +m[4], +m[5], +(m[6] || 0)) - 19800000;
           const mins = Math.max(0, Math.floor((Date.now() - utcMs) / 60000));
-          if (mins >= 60) ageNote = ` · ${Math.floor(mins / 60)}h ${mins % 60}m old`;
+          if (mins >= 1440) {
+            const days = Math.floor(mins / 1440);
+            const remH = Math.floor((mins % 1440) / 60);
+            ageNote = ` · ${days}d${remH ? ' ' + remH + 'h' : ''} old`;
+          } else if (mins >= 60) ageNote = ` · ${Math.floor(mins / 60)}h ${mins % 60}m old`;
           else if (mins >= 1) ageNote = ` · ${mins}m old`;
         }
       }
@@ -1233,7 +1239,7 @@
       if (!isFile) {
         try {
           if (path.startsWith('universes')) {
-            const r = await fetch('assets/heatmap-cache/universes.json?v=20261219-live4');
+            const r = await fetch('assets/heatmap-cache/universes.json?v=20270102-v2');
             if (r.ok) {
               usingStaticBundle = true;
               return await r.json();
@@ -1241,7 +1247,7 @@
           } else if (path.startsWith('securities')) {
             const u = new URL(path, 'https://iwsm.local').searchParams.get('universe') || 'NIFTY 50';
             const slug = u.replace(/[^A-Za-z0-9]+/g, '_');
-            const r = await fetch(`assets/heatmap-cache/universe-${slug}.json?v=20261219-live4`);
+            const r = await fetch(`assets/heatmap-cache/universe-${slug}.json?v=20270102-v2`);
             if (r.ok) {
               usingStaticBundle = true;
               return await r.json();
@@ -1350,6 +1356,7 @@
     }
 
     async function connectWebSocket() {
+      if (host.hidden || document.hidden) return;
       if (!apiBase && !root.IWSMLiveSync?.getStatus?.()?.probed) {
         await probeLocalHeatmapBackend();
       }
@@ -1380,6 +1387,7 @@
 
       ws.onopen = () => {
         wsConnected = true;
+        usingStaticBundle = false;
         reconnectAttempt = 0;
         stopPolling();
         renderStatusPill();
@@ -1388,6 +1396,7 @@
       ws.onmessage = ev => {
         try {
           const msg = JSON.parse(ev.data);
+          usingStaticBundle = false;
           if (msg.event === 'heatmap:initial') {
             ingestInitialPayload(msg.data);
           } else if (msg.event === 'heatmap:quote_update') {
@@ -1409,7 +1418,7 @@
           el('feed-text').textContent = 'RECONNECTING · Preserving last verified quotes…';
         }
         startFallbackPolling();
-        if (!host.hidden && !document.hidden) {
+        if (!host.hidden && !document.hidden && !isStaticOnly() && reconnectAttempt < 4) {
           const backoffMs = Math.min(25000, 1500 * Math.pow(1.8, reconnectAttempt++));
           reconnectTimer = setTimeout(connectWebSocket, backoffMs);
         }
@@ -1519,7 +1528,7 @@
           s.relativeVolume != null ? ['Relative Volume', `${s.relativeVolume.toFixed(2)}× (20D)`] : null,
           extra.peRatio != null ? ['Symbol P/E', extra.peRatio.toFixed(2)] : null,
           extra.deliveryPct != null ? ['Delivery %', `${extra.deliveryPct.toFixed(1)}%`] : null,
-          s.volatility != null ? ['Annualized Vol (20D)', `${s.volatility.toFixed(1)}%`] : null,
+          s.volatility != null ? [s.volatilityKind === 'intradayRange' ? 'Intraday Range Vol' : 'Annualized Vol (20D)', `${s.volatility.toFixed(1)}%`] : null,
         ].filter(Boolean);
 
         el('dlg-kpis').innerHTML = kpis
@@ -1760,6 +1769,10 @@
       el('btn-filters').setAttribute('aria-expanded', String(!dr.hidden));
     };
 
+    el('filter-sector').onchange = () => {
+      populateSectorIndustryDropdowns(false);
+    };
+
     el('filter-drawer').onsubmit = async ev => {
       ev.preventDefault();
       const fd = new FormData(el('filter-drawer'));
@@ -1772,6 +1785,7 @@
 
     el('filter-reset').onclick = () => {
       el('filter-drawer').reset();
+      populateSectorIndustryDropdowns(false);
       for (const k of Object.keys(filters)) {
         if (k === 'search') continue;
         filters[k] = '';

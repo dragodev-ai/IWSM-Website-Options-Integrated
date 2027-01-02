@@ -13,7 +13,7 @@ INDEX_NAMES = {
     'NIFTY': 'NIFTY 50',
     'BANKNIFTY': 'NIFTY BANK',
     'FINNIFTY': 'NIFTY FIN SERVICE',
-    'MIDCPNIFTY': 'NIFTY MIDCAP SELECT',
+    'MIDCPNIFTY': 'NIFTY MID SELECT',
     'NIFTYNXT50': 'NIFTY NEXT 50',
     'SENSEX': 'SENSEX',
     'BANKEX': 'BANKEX',
@@ -376,15 +376,18 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                         not mkt_now['isOpen'] and 0 <= (datetime.now(IST).date() - end_dt).days <= 3
                     )
                     if allow_live_1m:
-                        nse_ds = await nse_live.intraday_minute_dataset(
-                            underlying,
-                            expiry,
-                            start=start,
-                            end=eff_end,
-                            lot_size=opt_lot,
-                            futures_expiry_iso=fut_iso,
-                            futures_lot_size=fut_lot,
-                            strike_window=30,
+                        nse_ds = await asyncio.wait_for(
+                            nse_live.intraday_minute_dataset(
+                                underlying,
+                                expiry,
+                                start=start,
+                                end=eff_end,
+                                lot_size=opt_lot,
+                                futures_expiry_iso=fut_iso,
+                                futures_lot_size=fut_lot,
+                                strike_window=15,
+                            ),
+                            timeout=14.0,
                         )
                         # Persist today's 1-minute bars to SnapshotStore asynchronously
                         asyncio.create_task(asyncio.to_thread(_remember_sync, nse_ds, 'minute'))
@@ -548,6 +551,17 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                 pass
 
         # 6. Surface clear coverage diagnostics without fabricating data
+        if (
+            kind == 'snapshot'
+            and error.status_code == 401
+            and not getattr(broker, '_has_mock_transport', False)
+            and provider in ('hybrid', 'nse')
+            and (getattr(app.state, 'local_owner_mode', False) or getattr(app.state, 'public_live_nse', False))
+        ):
+            raise HTTPException(
+                404,
+                f"No active option-chain snapshot available for {underlying} ({expiry}). Connect a live broker session or select a listed expiry.",
+            )
         try:
             cov = snap_store.coverage(symbol=underlying, exchange=exch)
             pq_cov = parquet_store.coverage(symbol=underlying, exchange=exch) if parquet_store else {'symbols': []}
@@ -610,14 +624,19 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
         }
 
     @app.get(prefix + '/instruments')
-    async def instruments(req: Request):
+    async def instruments(req: Request, exch: str = ''):
+        exch_filter = str(exch or '').strip().lower()
+        if exch_filter and exch_filter not in ('nse_fo', 'bse_fo'):
+            raise HTTPException(422, 'exch must be nse_fo or bse_fo')
         directories = {}
         unavailable = []
-        for exch, name in [('nse_fo', 'NFO'), ('bse_fo', 'BFO')]:
+        for exch_key, name in [('nse_fo', 'NFO'), ('bse_fo', 'BFO')]:
+            if exch_filter and exch_key != exch_filter:
+                continue
             try:
-                directories[exch] = await master(name)
+                directories[exch_key] = await master(name)
             except HTTPException:
-                unavailable.append(exch)
+                unavailable.append(exch_key)
         if not directories:
             raise HTTPException(503, 'Exchange instrument directory unavailable; retry shortly')
 
@@ -625,7 +644,7 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
             masters.get('NFO', (0.0,))[0] if 'nse_fo' in directories else -1.0,
             masters.get('BFO', (0.0,))[0] if 'bse_fo' in directories else -1.0,
         )
-        if catalog_cache['stamp'] == stamp and catalog_cache['rows']:
+        if not exch_filter and catalog_cache['stamp'] == stamp and catalog_cache['rows']:
             base_rows = catalog_cache['rows']
         else:
             total_len = sum(len(master_rows(v)) for v in directories.values())
@@ -634,6 +653,9 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
                 if total_len > 2000
                 else instrument_catalog(directories)
             )
+            if not exch_filter:
+                catalog_cache['stamp'] = stamp
+                catalog_cache['rows'] = base_rows
             catalog_cache['stamp'] = stamp
             catalog_cache['rows'] = base_rows
 
@@ -895,8 +917,12 @@ def install_history(app, session_fn, broker, market, prefix, snapshots: Snapshot
             raise HTTPException(422, 'Select up to seven historical calendar days on or before today (IST)')
 
         key = (hashlib.sha256(auth['token'].encode()).hexdigest(), exch, underlying, expiry, start, end, interval)
+        if len(locks) >= 64:
+            idle_keys = [k for k, lk in list(locks.items()) if k != key and not lk.locked()]
+            for k in idle_keys[: max(1, len(locks) - 32)]:
+                locks.pop(k, None)
         if len(locks) > 128:
-            raise HTTPException(429, 'Too many history selections; retry after service restart')
+            raise HTTPException(429, 'Too many concurrent history selections; retry shortly')
         async with locks.setdefault(key, asyncio.Lock()):
             if key in cache:
                 return {'dataset': cache[key], 'cached': True}

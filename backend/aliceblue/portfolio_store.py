@@ -75,7 +75,7 @@ def _validate_leg(raw: Any) -> dict[str, Any]:
         'exit': exit_px,
         'iv': iv,
         'enabled': raw.get('enabled', True) is not False,
-        'closed': bool(raw.get('closed', False)) or exit_px > 0,
+        'closed': bool(raw.get('closed', False)),
     }
 
 
@@ -86,8 +86,8 @@ def _validate_trade(raw: Any) -> dict[str, Any]:
     if bucket not in VALID_BUCKETS:
         raise HTTPException(422, f'Unsupported portfolio bucket: {bucket}')
     legs_in = raw.get('legs')
-    if not isinstance(legs_in, list) or not legs_in or len(legs_in) > 32:
-        raise HTTPException(422, 'Trade must include 1 to 32 legs')
+    if not isinstance(legs_in, list) or not legs_in or len(legs_in) > 64:
+        raise HTTPException(422, 'Trade must include 1 to 64 legs')
     legs = [_validate_leg(x) for x in legs_in]
     now_ms = int(time.time() * 1000)
     trade_id = _clean_str(raw.get('id'), 64) or ('trd-' + uuid.uuid4().hex[:12])
@@ -108,6 +108,7 @@ def _validate_trade(raw: Any) -> dict[str, Any]:
         'lotSize': max(1, min(1000000, int(round(_clean_num(raw.get('lotSize'), legs[0]['lotSize']))))),
         'entrySpot': max(0.0, _clean_num(raw.get('entrySpot'), 0.0)),
         'currentSpot': max(0.0, _clean_num(raw.get('currentSpot'), _clean_num(raw.get('entrySpot'), 0.0))),
+        'spotChangePct': _clean_num(raw.get('spotChangePct'), 0.0),
         'entryFutures': max(0.0, _clean_num(raw.get('entryFutures'), 0.0)),
         'payoffDate': _clean_str(raw.get('payoffDate'), 20),
         'notes': _clean_str(raw.get('notes'), 8000),
@@ -189,7 +190,7 @@ class PortfolioRepository:
             conn.commit()
         return trade
 
-    def bulk(self, action: str, ids: list[str], target: str = '') -> list[dict[str, Any]]:
+    def bulk(self, action: str, ids: list[str], target: str = '', clone_ids: dict[str, str] | None = None) -> list[dict[str, Any]]:
         clean_ids = [str(i).strip()[:64] for i in (ids or []) if str(i).strip()]
         if not clean_ids:
             return self.list_all()
@@ -247,13 +248,18 @@ class PortfolioRepository:
                         ('closed', now_ms, json.dumps(tr, separators=(',', ':')), tr['id']),
                     )
             elif action == 'duplicate':
+                cid_map = clone_ids if isinstance(clone_ids, dict) else {}
+                cid_list = clone_ids if isinstance(clone_ids, list) else []
                 for idx, tr in enumerate(existing):
                     clone = json.loads(json.dumps(tr))
-                    clone['id'] = 'trd-' + uuid.uuid4().hex[:12]
+                    req_cid = _clean_str(cid_map.get(tr['id']), 64) if cid_map else (
+                        _clean_str(cid_list[idx], 64) if idx < len(cid_list) else ''
+                    )
+                    clone['id'] = req_cid or ('trd-' + uuid.uuid4().hex[:12])
                     clone['updatedAt'] = now_ms + idx + 1
                     clone['createdAt'] = time.strftime('%Y-%m-%dT%H:%M', time.localtime())
                     conn.execute(
-                        'INSERT INTO portfolio_trades (id, portfolio, symbol, name, status, updated_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                        'INSERT OR REPLACE INTO portfolio_trades (id, portfolio, symbol, name, status, updated_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
                         (
                             clone['id'],
                             clone['portfolio'],
@@ -293,7 +299,8 @@ def install_portfolio(app: FastAPI, db_path: str, prefix: str = '/api/aliceblue'
         action = _clean_str(body.get('action'), 24).lower()
         ids = body.get('ids') if isinstance(body.get('ids'), list) else []
         target = _clean_str(body.get('target'), 24).lower()
-        trades = repo.bulk(action, ids, target)
+        clone_ids = body.get('cloneIds') if isinstance(body.get('cloneIds'), (dict, list)) else None
+        trades = repo.bulk(action, ids, target, clone_ids=clone_ids)
         return {'trades': trades}
 
     return repo

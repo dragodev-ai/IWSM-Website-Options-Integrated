@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  const CACHE_VER = '20261216-iv-v1';
+  const CACHE_VER = '20270102-v2';
   const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (x, d = 2) => Number.isFinite(x) ? Number(x).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d }) : '—';
 
@@ -296,7 +296,7 @@
       { key: '10d', label: '10 Days', days: 14 },
       { key: '1m', label: '1 Month', days: 31 },
       { key: '6m', label: '6 Months', days: 185 },
-      { key: '1y', label: '1 year', days: 366 },
+      { key: '1y', label: '1 Year', days: 366 },
       { key: 'ytd', label: 'YTD', ytd: true },
       { key: 'max', label: 'MAX', max: true },
     ];
@@ -317,7 +317,7 @@
 
     function renderZoomButtons() {
       const list = mode === 'eod' ? EOD_ZOOMS : INTRADAY_ZOOMS;
-      if (!list.some(z => z.key === zoomKey)) zoomKey = mode === 'eod' ? '6m' : 'max';
+      if (zoomKey !== 'custom' && !list.some(z => z.key === zoomKey)) zoomKey = mode === 'eod' ? '6m' : 'max';
       el('zoom-group').innerHTML = '<span>Zoom:</span>' + list.map(z =>
         `<button type="button" class="ivc-zoom-btn${zoomKey === z.key ? ' active' : ''}" data-ivc-zoom="${z.key}">${esc(z.label)}</button>`
       ).join('');
@@ -347,6 +347,24 @@
       renderCombo();
     }
 
+    function attachIvr(rows) {
+      for (let i = 0; i < rows.length; i++) {
+        const iv = rows[i].iv;
+        if (!Number.isFinite(iv)) { rows[i].ivr = null; continue; }
+        let lo = Infinity, hi = -Infinity, cnt = 0;
+        for (let j = Math.max(0, i - 251); j <= i; j++) {
+          const v = rows[j].iv;
+          if (Number.isFinite(v) && v > 0) {
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+            cnt++;
+          }
+        }
+        rows[i].ivr = (cnt >= 10 && hi > lo) ? Number((((iv - lo) / (hi - lo)) * 100).toFixed(2)) : null;
+      }
+      return rows;
+    }
+
     function updateReadout(row) {
       const ohlcEl = el('ohlc-readout');
       const legEl = el('legend-items');
@@ -356,6 +374,9 @@
         return;
       }
       if (mode === 'eod') {
+        const isDarkTheme = document.documentElement.dataset.theme === 'dark';
+        const ivpColor = isDarkTheme ? '#d8b4fe' : '#7e22ce';
+        const ivrColor = isDarkTheme ? '#38bdf8' : '#0369a1';
         ohlcEl.innerHTML = `
           <strong>${esc(symbol)}</strong>
           <span>${esc(isoToDDMMYYYY(row.date))}</span>
@@ -363,7 +384,8 @@
           <span>H: <strong>${num(row.high, 2)}</strong></span>
           <span>L: <strong>${num(row.low, 2)}</strong></span>
           <span>C: <strong>${num(row.close, 2)}</strong></span>
-          <span>IVP: <strong style="color:#a855f7">${Number.isFinite(row.ivp) ? num(row.ivp, 2) : '—'}</strong></span>
+          <span>IVP: <strong style="color:${ivpColor}">${Number.isFinite(row.ivp) ? num(row.ivp, 2) : '—'}</strong></span>
+          <span>IVR: <strong style="color:${ivrColor}">${Number.isFinite(row.ivr) ? num(row.ivr, 2) : '—'}</strong></span>
         `;
         const items = [
           { name: 'Implied Vol.', color: '#a855f7', val: row.iv },
@@ -464,10 +486,11 @@
       }
 
       const isDark = document.documentElement.dataset.theme === 'dark';
-      const bgColor = isDark ? '#111c2b' : '#2f343a';
-      const gridLine = isDark ? 'rgba(148,179,210,0.12)' : 'rgba(255,255,255,0.11)';
-      const axisText = '#cbd5e1';
-      const splitBorder = isDark ? '#243a54' : '#4a525c';
+      const bgColor = isDark ? '#111c2b' : '#ffffff';
+      const gridLine = isDark ? 'rgba(148,179,210,0.12)' : 'rgba(15,23,42,0.08)';
+      const axisText = isDark ? '#cbd5e1' : '#334155';
+      const splitBorder = isDark ? '#243a54' : '#cbd5e1';
+      const sliderBg = isDark ? '#0b1623' : '#f1f5f9';
 
       const { startIdx, endIdx } = customStartIdx !== null && customEndIdx !== null
         ? { startIdx: customStartIdx, endIdx: customEndIdx }
@@ -516,7 +539,7 @@
               if (seriesVisible['Historical Vol. 30D']) lines.push(`<div style="color:#4ade80">● Historical Vol. 30D: <b>${num(r.hv30, 2)}</b></div>`);
               if (seriesVisible['Historical Vol. 10D']) lines.push(`<div style="color:#fb923c">● Historical Vol. 10D: <b>${num(r.hv10, 2)}</b></div>`);
               if (seriesVisible['IV-RV Spread']) lines.push(`<div style="color:#f87171">● IV-RV Spread: <b>${num(r.spread, 2)}</b></div>`);
-              lines.push(`<div style="color:#d8b4fe">● IV Percentile: <b>${num(r.ivp, 2)}</b></div>`);
+              lines.push(`<div style="color:#d8b4fe">● IV Percentile: <b>${num(r.ivp, 2)}</b> &nbsp; IV Rank: <b>${num(r.ivr, 2)}</b></div>`);
               return lines.join('');
             },
           },
@@ -545,8 +568,8 @@
               start: startPct,
               end: endPct,
               borderColor: splitBorder,
-              backgroundColor: isDark ? '#0b1623' : '#23272c',
-              fillerColor: isDark ? 'rgba(20, 184, 166, 0.25)' : 'rgba(18, 103, 68, 0.3)',
+              backgroundColor: sliderBg,
+              fillerColor: isDark ? 'rgba(20, 184, 166, 0.25)' : 'rgba(18, 103, 68, 0.2)',
               handleStyle: { color: '#ffffff', borderColor: '#64748b' },
               textStyle: { color: axisText, fontSize: 10.5 },
               dataBackground: {
@@ -676,8 +699,8 @@
               start: startPct,
               end: endPct,
               borderColor: splitBorder,
-              backgroundColor: isDark ? '#0b1623' : '#23272c',
-              fillerColor: isDark ? 'rgba(20, 184, 166, 0.25)' : 'rgba(18, 103, 68, 0.3)',
+              backgroundColor: sliderBg,
+              fillerColor: isDark ? 'rgba(20, 184, 166, 0.25)' : 'rgba(18, 103, 68, 0.2)',
               textStyle: { color: axisText, fontSize: 10 },
             },
           ],
@@ -744,7 +767,9 @@
             date: r[0], open: r[1], high: r[2], low: r[3], close: r[4],
             iv: r[5], hv30: r[6], hv10: r[7], spread: r[8], ivp: r[9],
           })),
-          source: cache.source || 'Verified NSE Daily Derivatives Archive (Multi-Year EOD)',
+          source: sym === 'SENSEX'
+            ? 'Verified NSE/BSE Daily Derivatives Archive (SENSEX)'
+            : (cache.source || 'Verified NSE/BSE Daily Derivatives Archive (Multi-Year EOD)'),
         };
       }
 
@@ -790,7 +815,7 @@
         const files = sym === 'NIFTY' ? ['replay-NIFTY.json', 'replay-NIFTY-17NOV26.json'] : [`replay-${sym}.json`];
         for (const fn of files) {
           try {
-            const r = await fetch('assets/market-cache/' + fn + '?v=20261203-25d');
+            const r = await fetch('assets/market-cache/' + fn + '?v=' + CACHE_VER);
             if (!r.ok) continue;
             const j = await r.json();
             const built = buildIntraday5mFromDataset(j.dataset || j, sym);
@@ -805,6 +830,14 @@
 
     async function loadData(forceNotice = false) {
       const seq = ++loadSeq;
+      if (!/^[A-Z0-9&._-]{1,40}$/.test(symbol)) {
+        currentRows = [];
+        setNotice(`Invalid ticker symbol "${symbol}". Select a listed NSE/BSE F&O underlying.`, true);
+        el('source-note').textContent = 'Verified NSE/BSE Derivatives Archive';
+        el('point-count').textContent = '';
+        renderChart();
+        return;
+      }
       setNotice('Loading ' + symbol + (mode === 'eod' ? ' EOD' : ' 5-min Intraday') + ' IV chart…');
       el('btn-refresh').hidden = mode !== 'intraday';
       host.querySelectorAll('.ivc-mode-tab').forEach(b => {
@@ -817,7 +850,7 @@
       try {
         const res = mode === 'eod' ? await fetchEodRows(symbol) : await fetchIntradayRows(symbol);
         if (seq !== loadSeq) return;
-        currentRows = res.rows || [];
+        currentRows = mode === 'eod' ? attachIvr(res.rows || []) : (res.rows || []);
         currentSource = res.source || '';
         if (!currentRows.length) {
           setNotice(
@@ -859,7 +892,8 @@
             <li>Alongside Implied Volatility, you can inspect <strong>10-day</strong> and <strong>30-day Historical Volatility</strong> (annualized close-to-close realized volatility) of the underlying.</li>
             <li><strong>IV-RV Spread</strong> measures the relative premium of Implied Volatility over 30-day Realized Volatility using <code>(IV − RV30) / RV30 × 100</code>, smoothed as a <strong>5-day moving average</strong>.</li>
             <li>Click any legend item (<code>Implied Vol.</code>, <code>Historical Vol. 30D</code>, <code>Historical Vol. 10D</code>, <code>IV-RV Spread</code>) to toggle that curve on or off.</li>
-            <li>The bottom pane plots <strong>IV Percentile</strong> — the percentage of trading days over the trailing 1 year (252 sessions) on which IV was lower than the current IV.</li>
+            <li>The bottom pane plots <strong>IV Percentile (IVP)</strong> — the percentage of trading days over the trailing 1 year (252 sessions) on which IV was lower than the current IV.</li>
+            <li><strong>IV Rank (IVR)</strong> in the readout bar compares current IV against its trailing 52-week high–low range: <code>(IV − Low52W) / (High52W − Low52W) × 100</code>.</li>
             <li>The top candlestick pane displays the underlying <strong>Spot</strong> OHLC price series.</li>
           </ul>
           <h3>Information on Intraday Implied Volatility Charts</h3>
@@ -880,12 +914,24 @@
       infoModal.showModal();
     }
 
-    function applyManualDateRange() {
+    function applyManualDateRange(explicit = false) {
       if (!currentRows.length) return;
       const fromIso = parseUserDate(el('from').value);
       const toIso = parseUserDate(el('to').value);
-      if (!fromIso || !toIso || fromIso > toIso) {
+      if (!fromIso || !toIso) {
+        if (explicit) setNotice('Enter valid DD-MM-YYYY From and To dates.', true);
         renderChart();
+        return;
+      }
+      if (fromIso > toIso) {
+        setNotice('From date (' + isoToDDMMYYYY(fromIso) + ') must be on or before To date (' + isoToDDMMYYYY(toIso) + ').', true);
+        if (explicit) renderChart();
+        return;
+      }
+      const firstAvail = (currentRows[0].day || currentRows[0].date).slice(0, 10);
+      const lastAvail = (currentRows.at(-1).day || currentRows.at(-1).date).slice(0, 10);
+      if (toIso < firstAvail || fromIso > lastAvail) {
+        setNotice('Selected date range is outside available history for ' + symbol + ' (' + isoToDDMMYYYY(firstAvail) + ' – ' + isoToDDMMYYYY(lastAvail) + ').', true);
         return;
       }
       const sIdx = currentRows.findIndex(r => (r.day || r.date).slice(0, 10) >= fromIso);
@@ -894,7 +940,8 @@
         if ((currentRows[i].day || currentRows[i].date).slice(0, 10) <= toIso) { eIdx = i; break; }
       }
       if (sIdx >= 0 && eIdx >= sIdx) {
-        zoomKey = '';
+        setNotice('');
+        zoomKey = 'custom';
         renderZoomButtons();
         renderChart(sIdx, eIdx);
       } else {
@@ -936,9 +983,9 @@
 
     for (const id of ['from', 'to']) {
       el(id).addEventListener('keydown', e => {
-        if (e.key === 'Enter') { e.preventDefault(); applyManualDateRange(); }
+        if (e.key === 'Enter') { e.preventDefault(); applyManualDateRange(true); }
       });
-      el(id).addEventListener('change', applyManualDateRange);
+      el(id).addEventListener('change', () => applyManualDateRange(false));
     }
 
     el('legend-items').onclick = e => {
@@ -965,6 +1012,9 @@
         symbol = picked;
         tickInp.value = picked;
         tickInp.blur();
+        if (/^#iv-chart/i.test(root.location.hash || '')) {
+          root.history?.replaceState?.(null, '', '#iv-chart/' + encodeURIComponent(symbol));
+        }
         loadData();
       }
     });
@@ -978,6 +1028,9 @@
       symbol = btn.dataset.pickTicker;
       closeCombo(false);
       tickInp.value = symbol;
+      if (/^#iv-chart/i.test(root.location.hash || '')) {
+        root.history?.replaceState?.(null, '', '#iv-chart/' + encodeURIComponent(symbol));
+      }
       loadData();
     };
     document.addEventListener('click', e => {
@@ -1019,13 +1072,21 @@
       const h = String(root.location.hash || '');
       const m = /^#iv-chart(?:\/([^/?#]+))?/i.exec(h);
       if (!m) return;
-      const hashSym = m[1] ? decodeURIComponent(m[1]).toUpperCase() : symbol;
-      if (hashSym && hashSym !== symbol) {
+      let hashSym = symbol;
+      if (m[1]) {
+        try {
+          hashSym = decodeURIComponent(m[1]).trim().toUpperCase() || symbol;
+        } catch {
+          hashSym = m[1].trim().toUpperCase() || symbol;
+        }
+      }
+      const changed = Boolean(hashSym && hashSym !== symbol);
+      if (changed) {
         symbol = hashSym;
         el('ticker').value = symbol;
       }
       ensureInstruments().then(() => {
-        if (!currentRows.length || el('ticker').value !== symbol) loadData();
+        if (!currentRows.length || changed) loadData();
         else setTimeout(() => { try { chart?.resize(); } catch {} }, 60);
       });
     }

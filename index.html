@@ -47,7 +47,7 @@
   <link rel="stylesheet" href="css/vendor/threeui/style.css">
 
   <!-- Main Stylesheet -->
-  <link rel="stylesheet" href="css/style.css?v=20261222-aum">
+  <link rel="stylesheet" href="css/style.css?v=20270102-v2">
   <link rel="stylesheet" href="css/portfolio-phone.css">
 <link rel="stylesheet" href="css/theme-refresh.css?v=20261214-align2">
 <link rel="stylesheet" href="css/controls-faq.css?v=20261214-polish">
@@ -61,12 +61,12 @@
 <link rel="stylesheet" href="css/eligibility-personas.css?v=20261214-polish">
   <link rel="stylesheet" href="css/site-motion.css?v=emil-2">
 <link rel="stylesheet" href="css/mobile-refinements.css?v=mobile-quality-1"><link rel="stylesheet" href="css/collaboration-credit.css?v=3"><link rel="stylesheet" href="css/seo-faq.css?v=20261214-polish">
-<link rel="stylesheet" href="css/anthem.css?v=20261119-allscreen"><script src="js/anthem.js?v=mobile-autoplay-2" defer></script><link rel="stylesheet" href="css/editorial-type.css?v=20261214-polish"><link rel="stylesheet" href="css/device-layout.css?v=20261214-polish"><link rel="stylesheet" href="css/nav-drag.css?v=1"><script src="js/nav-drag.js?v=1" defer></script>  <link rel="stylesheet" href="css/algo-results.css?v=20261214-polish">
-<link rel="stylesheet" href="css/responsive-polish.css?v=20261119-allscreen">
+<link rel="stylesheet" href="css/anthem.css?v=20270102-v2"><script src="js/anthem.js?v=mobile-autoplay-2" defer></script><link rel="stylesheet" href="css/editorial-type.css?v=20261214-polish"><link rel="stylesheet" href="css/device-layout.css?v=20261214-polish"><link rel="stylesheet" href="css/nav-drag.css?v=1"><script src="js/nav-drag.js?v=1" defer></script>  <link rel="stylesheet" href="css/algo-results.css?v=20261214-polish">
+<link rel="stylesheet" href="css/responsive-polish.css?v=20270102-v2">
   <link rel="preconnect" href="https://script.google.com" crossorigin>
   <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
   <link rel="stylesheet" href="css/form-celebration.css?v=20261118-r1">
-  <link rel="stylesheet" href="css/cookie-consent.css?v=20261219-prod1">
+  <link rel="stylesheet" href="css/cookie-consent.css?v=20270102-v2">
   <link rel="stylesheet" href="css/mobile-ux-polish.css?v=20261219-ux1">
 </head>
 <body class="iwsm-home">
@@ -83,6 +83,41 @@
   </aside>
 
   <!-- Spline 3D Scene Wrapper (Compatible with Skill Embeds) -->
+
+  <!-- Mobile Navigation Drawer (outside .site-wrapper so z-index sits above fixed overlays) -->
+  <div class="mobile-nav-drawer">
+    <div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 20px;">
+        <a href="index.html" style="display:flex; align-items:center; gap:10px; text-decoration:none;" aria-label="IWSM Jaipur Home">
+          <img src="assets/assets/iwsm-logo-dark-web.webp" alt="Institute of World Stock Market" class="brand-logo-dark" style="height:36px; width:auto;" width="512" height="314" decoding="async"><img src="assets/assets/iwsm-logo-light-web.webp" alt="Institute of World Stock Market" class="brand-logo-light" style="height:36px; width:auto;" width="512" height="314" decoding="async">
+          <span style="font-family:var(--font-display); font-weight:800; font-size:0.92rem; color:var(--cream-pure); line-height:1.2;">Institute of World Stock Market</span>
+        </a>
+        <button type="button" class="drawer-close" aria-label="Close Mobile Menu">&times;</button>
+      </div>
+      <div class="drawer-links">
+        <a href="#curriculum" class="drawer-link">Curriculum</a>
+        <a href="#plans" class="drawer-link">Courses &amp; Gamma Plan</a>
+        <a href="#algo-trading" class="drawer-link">Algo Trading</a>
+        <a href="#faculty" class="drawer-link">Faculty Mentors</a>
+        <a href="#reviews" class="drawer-link">Student Reviews</a>
+        <a href="strategy-builder.html" class="drawer-link">Strategy Lab</a>
+        <a href="market-analysis.html" class="drawer-link">Market Analysis</a>
+        <a href="market-analysis.html#market-charts" class="drawer-link">Live Multi-Market Charts</a>
+        <a href="#contact" class="drawer-link">Jaipur HQ Contact</a>
+        <a href="terms.html" class="drawer-link">Terms &amp; Policies</a>
+      </div>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <div style="font-size:0.82rem; color:var(--gold-light); font-weight:600; text-align:center;">Call or Email Admissions:</div>
+      <div style="display:flex; gap:8px;">
+        <a href="tel:+918107911127" class="btn btn-outline-gold" style="flex:1; padding:9px 6px; font-size:0.8rem; text-align:center;">📞 8107911127</a>
+        <a href="tel:+918690211127" class="btn btn-outline-gold" style="flex:1; padding:9px 6px; font-size:0.8rem; text-align:center;">📞 8690211127</a>
+      </div>
+      <a href="mailto:iwsm.official.global@gmail.com" class="btn btn-outline-soft" style="padding:8px 10px; font-size:0.78rem; text-align:center;">✉ iwsm.official.global@gmail.com</a>
+      <a href="#enquire" class="btn btn-gold" style="padding:11px 18px;">Book Free Counselling</a>
+    </div>
+  </div>
+  <div class="drawer-backdrop"></div>
 
   <!-- Site Content Layer -->
   <div class="site-wrapper">
@@ -118,41 +153,6 @@
     </header>
 
     <main id="main-content" tabindex="-1">
-
-    <!-- Mobile Navigation Drawer -->
-    <div class="mobile-nav-drawer">
-      <div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 20px;">
-          <a href="index.html" style="display:flex; align-items:center; gap:10px; text-decoration:none;" aria-label="IWSM Jaipur Home">
-            <img src="assets/assets/iwsm-logo-dark-web.webp" alt="Institute of World Stock Market" class="brand-logo-dark" style="height:36px; width:auto;" width="512" height="314" decoding="async"><img src="assets/assets/iwsm-logo-light-web.webp" alt="Institute of World Stock Market" class="brand-logo-light" style="height:36px; width:auto;" width="512" height="314" decoding="async">
-            <span style="font-family:var(--font-display); font-weight:800; font-size:0.92rem; color:var(--cream-pure); line-height:1.2;">Institute of World Stock Market</span>
-          </a>
-          <button type="button" class="drawer-close" aria-label="Close Mobile Menu">&times;</button>
-        </div>
-        <div class="drawer-links">
-          <a href="#curriculum" class="drawer-link">Curriculum</a>
-          <a href="#plans" class="drawer-link">Courses &amp; Gamma Plan</a>
-          <a href="#algo-trading" class="drawer-link">Algo Trading</a>
-          <a href="#faculty" class="drawer-link">Faculty Mentors</a>
-          <a href="#reviews" class="drawer-link">Student Reviews</a>
-          <a href="strategy-builder.html" class="drawer-link">Strategy Lab</a>
-          <a href="market-analysis.html" class="drawer-link">Market Analysis</a>
-          <a href="market-analysis.html#market-charts" class="drawer-link">Live Multi-Market Charts</a>
-          <a href="#contact" class="drawer-link">Jaipur HQ Contact</a>
-          <a href="terms.html" class="drawer-link">Terms &amp; Policies</a>
-        </div>
-      </div>
-      <div style="display:flex; flex-direction:column; gap:10px;">
-        <div style="font-size:0.82rem; color:var(--gold-light); font-weight:600; text-align:center;">Call or Email Admissions:</div>
-        <div style="display:flex; gap:8px;">
-          <a href="tel:+918107911127" class="btn btn-outline-gold" style="flex:1; padding:9px 6px; font-size:0.8rem; text-align:center;">📞 8107911127</a>
-          <a href="tel:+918690211127" class="btn btn-outline-gold" style="flex:1; padding:9px 6px; font-size:0.8rem; text-align:center;">📞 8690211127</a>
-        </div>
-        <a href="mailto:iwsm.official.global@gmail.com" class="btn btn-outline-soft" style="padding:8px 10px; font-size:0.78rem; text-align:center;">✉ iwsm.official.global@gmail.com</a>
-        <a href="#enquire" class="btn btn-gold" style="padding:11px 18px;">Book Free Counselling</a>
-      </div>
-    </div>
-    <div class="drawer-backdrop"></div>
 
     <!-- ====================================================================
          2. Split Hero Section (Conversion-Optimized + Trust Signals + 3D)
@@ -219,7 +219,7 @@
                 <a href="#enquire" onclick="if(window.enquireForCourse){enquireForCourse('5-Day Free Trading Masterclass');}" class="banner-link" title="Enroll in 5-Day Free Trading Masterclass">
                   <div class="banner-flag-layer">
                     <picture><source media="(max-width:900px)" type="image/webp" srcset="assets/banners/banner-2-masterclass-480.webp 480w, assets/banners/banner-2-masterclass-960.webp 960w, assets/banners/banner-2-masterclass-1920.webp 1920w" sizes="calc(100vw - 24px)"><img src="assets/banners/banner-2-masterclass-1920.webp" width="1920" height="550"
-                         alt="Enroll in Our 5-Day Free Trading Masterclass. 40-Minute Trading Setup, Live Market Clarity, Zero-Loss Strategy. Call +91 8107911127"
+                         alt="Enroll in Our 5-Day Free Trading Masterclass. 40-Minute Trading Setup, Live Market Clarity, Risk-Managed Hedging Framework. Call +91 8107911127"
                          class="banner-img" loading="lazy" decoding="async"></picture>
                   </div>
                 </a>
@@ -229,7 +229,7 @@
             <!-- Slide 3: Transparent Course Fee Refund Policy (SEBI Compliant) -->
             <div class="banner-slide" role="group" aria-roledescription="slide" aria-label="3 of 3: Transparent Course Fee Refund Policy" id="slide-banner-2" aria-hidden="true" inert>
               <div class="banner-cloth-wave-wrapper">
-                <a href="#plans" class="banner-link" title="Explore IWSM Transparent Course Fee Refund Policy (T&amp;C Apply)">
+                <a href="terms.html#enrollment-refund" class="banner-link" title="Explore IWSM Transparent Course Fee Refund Policy (T&amp;C Apply)">
                   <div class="banner-flag-layer">
                     <picture><source media="(max-width:900px)" type="image/webp" srcset="assets/banners/banner-3-guarantee-480.webp?v=20261216-sebi 480w, assets/banners/banner-3-guarantee-960.webp?v=20261216-sebi 960w, assets/banners/banner-3-guarantee-1920.webp?v=20261216-sebi 1920w" sizes="calc(100vw - 24px)"><img src="assets/banners/banner-3-guarantee-1920.webp?v=20261216-sebi" width="1920" height="550"
                          alt="IWSM Transparent Course Fee Refund Policy. Educational program only; eligible course tuition-fee refund subject to written T&amp;C. Not applicable to trading losses. Call +91 8107911127"
@@ -329,7 +329,7 @@
           <div class="hero-funds-showcase" aria-label="Funds managed across mentor and alumni mandates">
             <div class="hero-funds-head">
               <span class="hero-funds-kicker">Funds We Have Managed<sup>*</sup></span>
-              <span class="hero-funds-meta">★ 4.9/5 · 100+ Reviews · IWSM Tower, Jaipur</span>
+              <span class="hero-funds-meta">★ 4.9/5 · 350+ Reviews · IWSM Tower, Jaipur</span>
             </div>
             <div class="hero-funds-grid">
               <a href="#funds-managed" class="hero-fund-card">
@@ -363,7 +363,7 @@
             <p class="form-desc">Share your details and the IWSM team can help you understand the right learning plan.</p>
           </div>
 
-          <form class="lead-form" id="hero-lead-form" action="/.netlify/functions/collect-enquiry" method="POST" >
+          <form class="lead-form" id="hero-lead-form" action="/.netlify/functions/collect-enquiry" method="POST" novalidate>
             <p style="display:none;"><label>Don't fill this: <input name="bot-field"></label></p>
             <div class="form-group">
               <label class="form-label" for="hero-name">Your Full Name *</label>
@@ -563,9 +563,9 @@
               <h3 class="module-title">SMC & ICT Concepts</h3>
               <p class="module-desc">Explore Smart Money Concepts, Inner Circle Trader (ICT) methodology, order blocks, liquidity voids, and institutional footprint mapping.</p>
               <div class="module-clickbait-highlight highlight-cyan">
-                <span class="clickbait-badge">⚡ SNIPER INSTITUTIONAL SETUP</span>
-                <strong>Risk-Reward Ratio: Minimum 1:3 Guaranteed!</strong>
-                Stop trading like retail victims! Hunt institutional stop-losses with precision sniper setups where you risk ₹1 to extract a minimum of ₹3+ on every single trade!
+                <span class="clickbait-badge">⚡ INSTITUTIONAL STRUCTURE FRAMEWORK</span>
+                <strong>Structured Asymmetric Risk-Reward Study (1:3+ illustrative framework)</strong>
+                Study institutional liquidity sweeps, order blocks, and defined stop-loss placement to evaluate asymmetric risk-reward setups objectively — strictly educational, with no assured market outcomes.
               </div>
             </div>
             <div class="module-card-bottom">
@@ -594,9 +594,9 @@
               <h3 class="module-title">Supply, Demand & Sector Analysis</h3>
               <p class="module-desc">Study supply-demand imbalance frameworks, sector rotation dynamics, and institutional order accumulation patterns.</p>
               <div class="module-clickbait-highlight highlight-gold">
-                <span class="clickbait-badge tag-gold">🔥 EXPLOSIVE ZONE BREAKOUTS</span>
-                <strong>Risk-Reward Ratio: Minimum 1:5 Payoff!</strong>
-                Never get trapped by fakeouts again! Catch massive institutional moves directly at the origin of supply & demand for an astonishing 1:5 minimum risk-reward multiplier!
+                <span class="clickbait-badge tag-gold">📊 DEMAND &amp; SUPPLY STRUCTURE</span>
+                <strong>Institutional Zone &amp; Risk-Control Framework</strong>
+                Learn to map institutional demand-supply imbalances, sector rotation, and strict invalidation zones for disciplined, risk-defined trade planning.
               </div>
             </div>
             <div class="module-card-bottom">
@@ -612,9 +612,9 @@
               <h3 class="module-title">ATS, Algo & AI Concepts</h3>
               <p class="module-desc">Get introduced to Automated Trading Systems (ATS), AI quantitative analysis, algorithmic automation, and emotion-free rule execution.</p>
               <div class="module-clickbait-highlight highlight-green">
-                <span class="clickbait-badge tag-green">🚀 THE 1:20 UNFAIR ALGO EDGE</span>
-                <strong>Minimum 1:5 Risk-Reward Ratio — Skyrockets Up To 1:20!</strong>
-                Trade hands-free like quantitative hedge funds! Our algorithmic execution locks in a baseline 1:5 risk-reward that scales up to a staggering 1:20 profit explosion!
+                <span class="clickbait-badge tag-green">🤖 QUANTITATIVE EXECUTION STUDY</span>
+                <strong>Rule-Based Algorithmic &amp; Backtesting Discipline</strong>
+                Explore how systematic rules, backtested parameters, and emotion-free position sizing are built and audited in automated trading workflows — strictly for educational research.
               </div>
             </div>
             <div class="module-card-bottom">
@@ -1750,12 +1750,12 @@
       <div class="container">
         <div class="stats-grid">
           <div class="stat-item-card glass-panel">
-            <div class="stat-number" data-target="100" data-suffix="+">100+</div>
-            <div class="stat-label">Student Reviews & Ratings</div>
+            <div class="stat-number" data-target="350" data-suffix="+">350+</div>
+            <div class="stat-label">Verified Student Reviews &amp; Ratings</div>
           </div>
           <div class="stat-item-card glass-panel">
-            <div class="stat-number" data-target="3" data-suffix="">3</div>
-            <div class="stat-label">Structured Course Plans</div>
+            <div class="stat-number" data-target="16" data-suffix="">16</div>
+            <div class="stat-label">Structured Gamma Plan Modules</div>
           </div>
           <div class="stat-item-card glass-panel">
             <div class="stat-number" data-target="7" data-suffix="">7</div>
@@ -2166,7 +2166,7 @@
             <a href="#enquire">Admissions</a>
             <a href="terms.html">Terms &amp; Privacy</a>
             <a href="social-preview.html">Social Preview</a>
-            <a href="#cookies" data-cookie-settings>Cookie Settings</a>
+            <a href="terms.html#cookies" data-cookie-settings>Cookie Settings</a>
           </div>
         </div>
       </div>
@@ -2199,8 +2199,10 @@
       </button>
     </aside>
 
-    <!-- Interactive Institutional Position Sizing & Risk Calculator Modal -->
-    <div class="modal-overlay risk-calc-modal" id="risk-calc-modal" aria-hidden="true">
+  </div> <!-- End .site-wrapper -->
+
+  <!-- Interactive Institutional Position Sizing & Risk Calculator Modal (top-level above cookie banner) -->
+  <div class="modal-overlay risk-calc-modal" id="risk-calc-modal" aria-hidden="true">
       <div class="risk-calc-window glass-panel-deep">
         <div class="calc-header">
           <div class="calc-header-title-wrap">
@@ -2311,8 +2313,6 @@
       </div>
     </div>
 
-  </div> <!-- End .site-wrapper -->
-
   <!-- ====================================================================
        MODALS: Video Player Modal, Image Lightbox, Lead Confirmation
        ==================================================================== -->
@@ -2392,7 +2392,7 @@
       observer.observe(card);
     })();
   </script>
-  <script src="js/main.js?v=20261219-ux1" defer></script>
+  <script src="js/main.js?v=20270102-v2" defer></script>
   <script src="js/lead-form.js?v=20261219-botshield" defer></script>
   <script src="js/portfolio-phone.js" defer></script>
 <script src="js/campus-gallery.js?v=continuous-gallery-6" defer></script>

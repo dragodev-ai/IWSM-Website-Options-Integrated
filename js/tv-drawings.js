@@ -298,7 +298,8 @@
         } else if (item.type === 'ray') {
           const dx = b.x - a.x;
           const dy = b.y - a.y;
-          const mult = Math.abs(dx) > 1 ? Math.max(w, h) / Math.hypot(dx, dy) : 0;
+          const dist = Math.hypot(dx, dy);
+          const mult = dist > 1 ? Math.max(w, h) / dist : 0;
           el('line', { x1: a.x, y1: a.y, x2: a.x + dx * mult * 2, y2: a.y + dy * mult * 2, stroke: '#0ea5e9', 'stroke-width': 2 });
           el('circle', { cx: a.x, cy: a.y, r: 3.5, fill: '#0ea5e9', stroke: '#fff', 'stroke-width': 1 });
           el('circle', { cx: b.x, cy: b.y, r: 3.5, fill: '#0ea5e9', stroke: '#fff', 'stroke-width': 1 });
@@ -328,14 +329,18 @@
           const isLong = item.type === 'long_rr';
           const rx = Math.min(a.x, b.x);
           const rw = Math.max(85, Math.abs(b.x - a.x));
-          const rewardH = Math.max(18, Math.abs(b.y - a.y));
-          const riskH = Math.max(14, rewardH * 0.5);
+          const draggedTowardReward = isLong ? (b.y <= a.y) : (b.y >= a.y);
+          const spanY = Math.max(16, Math.abs(b.y - a.y));
+          const rewardH = draggedTowardReward ? spanY : spanY * 2;
+          const riskH = draggedTowardReward ? Math.max(14, spanY * 0.5) : spanY;
           const entryY = a.y;
           const targetY = isLong ? entryY - rewardH : entryY + rewardH;
           const stopY = isLong ? entryY + riskH : entryY - riskH;
-          const pDiff = Math.abs(item.p2.price - item.p1.price);
-          const stopPrice = isLong ? item.p1.price - pDiff * 0.5 : item.p1.price + pDiff * 0.5;
-          const targetPrice = isLong ? item.p1.price + pDiff : item.p1.price - pDiff;
+          const rawDiff = Math.abs(item.p2.price - item.p1.price);
+          const rewardPriceDiff = draggedTowardReward ? rawDiff : rawDiff * 2;
+          const riskPriceDiff = draggedTowardReward ? rawDiff * 0.5 : rawDiff;
+          const stopPrice = isLong ? item.p1.price - riskPriceDiff : item.p1.price + riskPriceDiff;
+          const targetPrice = isLong ? item.p1.price + rewardPriceDiff : item.p1.price - rewardPriceDiff;
 
           el('rect', { x: rx, y: Math.min(entryY, targetY), width: rw, height: Math.abs(targetY - entryY), fill: 'rgba(16, 185, 129, 0.22)', stroke: '#10b981', 'stroke-width': 1.2 });
           el('rect', { x: rx, y: Math.min(entryY, stopY), width: rw, height: Math.abs(stopY - entryY), fill: 'rgba(239, 68, 68, 0.22)', stroke: '#ef4444', 'stroke-width': 1.2 });

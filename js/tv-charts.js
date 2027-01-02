@@ -270,7 +270,7 @@
   async function loadSnapshotFile() {
     if (state.snapshotCache) return state.snapshotCache;
     try {
-      const r = await fetch('assets/charts-cache/snapshot.json', { cache: 'no-cache' });
+      const r = await fetch('assets/charts-cache/snapshot.json?v=20270102-v2', { cache: 'no-cache' });
       if (r.ok) {
         state.snapshotCache = await r.json();
         if (state.snapshotCache && state.snapshotCache.quotes) {
@@ -347,8 +347,8 @@
         return {
           bars: data.candles,
           source: data.source || 'Live Market Feed',
-          isLive: true,
-          mode: 'live-1s',
+          isLive: Boolean(data.isLive),
+          mode: data.isLive ? 'live-1s' : 'closed',
           meta: data,
         };
       }
@@ -360,7 +360,8 @@
     const snap = await loadSnapshotFile();
     if (snap && snap.symbols && snap.symbols[symbol]) {
       const entry = snap.symbols[symbol];
-      const raw = entry.timeframes[tf] || entry.timeframes['5m'] || entry.timeframes['15m'] || entry.timeframes['1d'];
+      const usedTf = entry.timeframes[tf] ? tf : (entry.timeframes['5m'] ? '5m' : entry.timeframes['15m'] ? '15m' : '1d');
+      const raw = entry.timeframes[usedTf];
       if (Array.isArray(raw) && raw.length) {
         const bars = raw.map(arr => ({
           time: Number(arr[0]), open: Number(arr[1]), high: Number(arr[2]), low: Number(arr[3]), close: Number(arr[4]), volume: Number(arr[5]) || 0,
@@ -370,24 +371,31 @@
           source: `Verified Snapshot (${snap.generatedAt ? snap.generatedAt.slice(0, 16).replace('T', ' ') + ' UTC' : 'Archive'})`,
           isLive: false,
           mode: 'snapshot',
+          fallbackTf: usedTf !== tf ? usedTf : '',
         };
       }
     }
     // Fallback for all 226+ NSE F&O symbols using real EOD archive
     try {
-      const r = await fetch('assets/market-cache/iv-eod-history.json', { cache: 'no-cache' });
+      const r = await fetch('assets/market-cache/iv-eod-history.json?v=20270102-v2', { cache: 'no-cache' });
       if (r.ok) {
         const eod = await r.json();
-        const rows = (eod && eod.symbols && eod.symbols[symbol]) || (eod && eod[symbol]);
+        const symKey = symbol === 'TATAMOTORS' && !(eod?.symbols?.[symbol]) ? 'TMPV' : symbol;
+        const rows = (eod && eod.symbols && eod.symbols[symKey]) || (eod && eod[symKey]);
         if (Array.isArray(rows) && rows.length) {
           const bars = rows.map(row => {
+            if (Array.isArray(row)) {
+              const t = Math.floor(Date.parse(String(row[0]) + 'T00:00:00Z') / 1000);
+              const o = Number(row[1]), h = Number(row[2]), l = Number(row[3]), c = Number(row[4]);
+              return { time: t, open: o || c, high: h || Math.max(o || c, c), low: l || Math.min(o || c, c), close: c, volume: 0 };
+            }
             const t = Math.floor(new Date(row.date || row.d).getTime() / 1000);
             const c = Number(row.spot || row.close || row.c);
             const o = Number(row.open || c);
             const h = Number(row.high || Math.max(o, c));
             const l = Number(row.low || Math.min(o, c));
             return { time: t, open: o, high: h, low: l, close: c, volume: Number(row.volume || 0) };
-          }).filter(b => Number.isFinite(b.time) && Number.isFinite(b.close)).sort((a, b) => a.time - b.time);
+          }).filter(b => Number.isFinite(b.time) && Number.isFinite(b.close) && b.close > 0).sort((a, b) => a.time - b.time);
           if (bars.length) {
             return { bars, source: 'Verified NSE EOD Archive', isLive: false, mode: 'snapshot' };
           }
@@ -776,7 +784,9 @@
   function updateLegend(bar) {
     if (!dom.legendSym || !dom.legendOhlc) return;
     const info = state.symbolInfo;
-    dom.legendSym.textContent = `${info.exchange}:${info.symbol} · ${state.tf.toUpperCase()}`;
+    const tfMeta = TIMEFRAMES.find(t => t.id === state.tf);
+    const tfLbl = tfMeta ? tfMeta.label : state.tf;
+    dom.legendSym.textContent = `${info.exchange}:${info.symbol} · ${tfLbl}`;
     if (!bar) {
       dom.legendPrice.textContent = '—';
       dom.legendOhlc.innerHTML = '';
@@ -876,14 +886,22 @@
 
   // Load Active Symbol
   let loadSeq = 0;
-  async function selectSymbol(rawSym, marketHint) {
-    const mySeq = ++loadSeq;
+  let activeLoadKey = '';
+  let lastLoadedKey = '';
+  async function selectSymbol(rawSym, marketHint, force = false) {
     const info = marketHint ? { ...inferMarket(rawSym), market: marketHint } : inferMarket(rawSym);
+    const reqKey = `${info.symbol}|${info.market}|${state.tf}`;
+    if (!force && activeLoadKey === reqKey) return;
+    activeLoadKey = reqKey;
+    const mySeq = ++loadSeq;
     state.symbol = info.symbol;
     state.symbolInfo = info;
     state.strategyResult = null;
     stopReplay(true);
     savePrefs();
+
+    const alertSymEl = document.getElementById('tvc-alert-sym');
+    if (alertSymEl) alertSymEl.textContent = info.symbol;
 
     if (dom.symBtn) {
       dom.symBtn.innerHTML = `<span>${esc(info.symbol)}</span><span class="tvc-sym-mkt">${esc(info.exchange)}</span>`;
@@ -894,29 +912,51 @@
     renderWatchlist();
 
     closeWebSockets();
+    state.tapeRows = [];
+    state.tapeBuyVol = 0;
+    state.tapeSellVol = 0;
+    renderTape();
     const res = await loadCandlesFor(info.symbol, state.tf, info);
     if (mySeq !== loadSeq) return;
+    activeLoadKey = '';
 
     if (!res || !res.bars.length) {
+      state.bars = [];
       state.feedMode = 'error';
       state.feedLabel = 'Feed unavailable';
       updateFeedBadge();
+      renderMainSeries();
+      updateLegend(null);
       showToast(`Could not load candles for ${info.symbol}`);
       return;
     }
 
+    lastLoadedKey = reqKey;
     state.bars = res.bars;
     state.feedMode = res.mode;
+    const isCoinbase = String(res.source || '').toLowerCase().includes('coinbase');
     state.feedLabel = res.mode === 'live-ws'
       ? 'LIVE WS · BINANCE'
-      : (res.mode === 'live-1s' ? 'LIVE 1S · ' + (info.exchange || 'EXCHANGE') : 'VERIFIED SNAPSHOT');
+      : isCoinbase
+        ? 'LIVE REST · COINBASE'
+        : res.mode === 'live-1s'
+          ? 'LIVE 1S · ' + (info.exchange || 'EXCHANGE')
+          : res.mode === 'closed'
+            ? 'MARKET CLOSED · ' + (info.exchange || 'EXCHANGE')
+            : res.fallbackTf
+              ? `VERIFIED SNAPSHOT (${res.fallbackTf})`
+              : 'VERIFIED SNAPSHOT';
     updateFeedBadge();
+    if (res.fallbackTf) {
+      showToast(`Static snapshot shows ${res.fallbackTf} bars for ${info.symbol} (${state.tf} requires live backend).`);
+    }
 
     renderMainSeries();
     if (state.mainChart) state.mainChart.timeScale().fitContent();
     if (state.drawLayer) state.drawLayer.setSymbol(info.symbol);
     if (state.compareSymbol) applyCompareSymbol(state.compareSymbol);
     if (state.strategyOpen) executeStrategy(true);
+    checkPriceAlerts(info.symbol, state.bars[state.bars.length - 1].close);
 
     if (info.market === 'crypto') {
       connectBinanceStreams(info.symbol, state.tf);
@@ -1047,7 +1087,8 @@
   function executeStrategy(silent) {
     if (!window.IWSMIndicators || !dom.codeArea) return;
     const code = dom.codeArea.value;
-    const res = window.IWSMIndicators.runStrategy(code, state.bars, 100000);
+    const evalBars = state.replayActive ? state.bars.slice(0, Math.max(10, state.replayIdx)) : state.bars;
+    const res = window.IWSMIndicators.runStrategy(code, evalBars, 100000);
     state.strategyResult = res;
     if (!res.ok) {
       if (dom.stratKpis) dom.stratKpis.innerHTML = `<div class="tvc-kpi" style="grid-column:1/-1;color:var(--tv-dn);">${esc(res.error)}</div>`;
@@ -1056,13 +1097,17 @@
     }
     const s = res.summary;
     const pnlCls = s.netPnl >= 0 ? 'tvc-up' : 'tvc-dn';
+    const cur = state.symbolInfo?.currency || 'INR';
+    const curSym = cur === 'INR' ? '₹' : (cur === 'USD' || cur === 'USDT' || cur === 'USDC' ? '$' : cur + ' ');
+    const capLabel = cur === 'INR' ? '₹1L Cap' : `${curSym}100K Cap`;
+    const loc = cur === 'INR' ? 'en-IN' : 'en-US';
     dom.stratKpis.innerHTML = `
-      <div class="tvc-kpi"><span>Net P&amp;L (₹1L Cap)</span><strong class="${pnlCls}">${s.netPnl >= 0 ? '+' : ''}₹${Math.round(s.netPnl).toLocaleString('en-IN')} (${s.netPct >= 0 ? '+' : ''}${s.netPct}%)</strong></div>
+      <div class="tvc-kpi"><span>Net P&amp;L (${esc(capLabel)})</span><strong class="${pnlCls}">${s.netPnl >= 0 ? '+' : '-'}${esc(curSym)}${Math.round(Math.abs(s.netPnl)).toLocaleString(loc)} (${s.netPct >= 0 ? '+' : ''}${s.netPct}%)</strong></div>
       <div class="tvc-kpi"><span>Win Rate</span><strong>${s.winRate}% (${s.wins}W / ${s.losses}L)</strong></div>
       <div class="tvc-kpi"><span>Profit Factor</span><strong>${s.profitFactor}</strong></div>
       <div class="tvc-kpi"><span>Max Drawdown</span><strong class="tvc-dn">-${s.maxDrawdownPct}%</strong></div>
       <div class="tvc-kpi"><span>Total Trades</span><strong>${s.totalTrades}</strong></div>
-      <div class="tvc-kpi"><span>Final Equity</span><strong>₹${Math.round(s.finalEquity).toLocaleString('en-IN')}</strong></div>
+      <div class="tvc-kpi"><span>Final Equity</span><strong>${esc(curSym)}${Math.round(s.finalEquity).toLocaleString(loc)}</strong></div>
     `;
     dom.stratTrades.innerHTML = res.trades.slice().reverse().slice(0, 40).map((t, idx) => `
       <tr>
@@ -1127,8 +1172,13 @@
   }
 
   // Modals (Symbol Search & Indicators Picker)
+  let modalCat = 'all';
   function openSymbolModal(mode) {
     state.modalMode = mode || 'symbol';
+    modalCat = 'all';
+    for (const b of dom.modalCats.querySelectorAll('[data-mcat]')) {
+      b.classList.toggle('is-active', b.dataset.mcat === 'all');
+    }
     dom.modalTitle.textContent = mode === 'compare'
       ? 'Compare Against Symbol'
       : (mode === 'split' ? 'Select Second Chart Symbol' : 'Search Markets (India NSE/BSE, Crypto, Forex, Metals, Global)');
@@ -1582,6 +1632,14 @@
       const row = e.target.closest('[data-wl-sym]');
       if (row) selectSymbol(row.dataset.wlSym, row.dataset.wlMkt);
     });
+    dom.wlList.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const row = e.target.closest('[data-wl-sym]');
+      if (row) {
+        e.preventDefault();
+        selectSymbol(row.dataset.wlSym, row.dataset.wlMkt);
+      }
+    });
 
     // Price alerts form
     $('tvc-alert-form').addEventListener('submit', e => {
@@ -1628,6 +1686,7 @@
       if (!state.strategyOpen) {
         state.strategyOpen = true;
         dom.stratBody.hidden = false;
+        $('tvc-strat-toggle').textContent = 'Pine / JS Strategy Editor & Backtester ▴';
       }
       executeStrategy(false);
     });
@@ -1641,7 +1700,6 @@
     });
 
     // Modal handlers
-    let modalCat = 'all';
     const closeModal = () => { dom.modalBackdrop.hidden = true; };
     $('tvc-modal-close').addEventListener('click', closeModal);
     dom.modalBackdrop.addEventListener('click', e => { if (e.target === dom.modalBackdrop) closeModal(); });
@@ -1673,7 +1731,14 @@
         const pane = indBtn.dataset.indPane;
         if (pane === 'sub') {
           if (state.subIndicators.includes(id)) state.subIndicators = state.subIndicators.filter(x => x !== id);
-          else state.subIndicators = [...state.subIndicators.slice(-2), id]; // keep up to 3 stacked sub-panes crisp
+          else {
+            if (state.subIndicators.length >= 3) {
+              const dropped = state.subIndicators[0];
+              const dMeta = window.IWSMIndicators?.CATALOG?.find(x => x.id === dropped);
+              showToast(`Max 3 sub-pane indicators shown — replaced ${dMeta ? dMeta.name : dropped.toUpperCase()}.`);
+            }
+            state.subIndicators = [...state.subIndicators.slice(-2), id]; // keep up to 3 stacked sub-panes crisp
+          }
         } else {
           if (state.indicators.includes(id)) state.indicators = state.indicators.filter(x => x !== id);
           else state.indicators = [...state.indicators, id];
@@ -1718,9 +1783,10 @@
     // 1-Second Live Refresh Sync for non-crypto live feeds (when live backend connected)
     if (window.IWSMLiveSync && typeof window.IWSMLiveSync.register === 'function') {
       state.pollUnreg = window.IWSMLiveSync.register('market-charts-1s', async () => {
-        if (root.hidden || state.replayActive) return;
-        if (state.symbolInfo.market === 'crypto') return; // Crypto streams via live WebSocket!
-        if (!canUseLiveBackend()) return;
+        if (root.hidden || state.replayActive) return { skipped: true };
+        if (state.symbolInfo.market === 'crypto') return { skipped: true }; // Crypto streams via live WebSocket!
+        if (state.feedMode === 'error' || state.feedMode === 'loading') return { skipped: true };
+        if (!canUseLiveBackend()) return { skipped: true };
         const live = await fetchBackendCandles(state.symbol, state.symbolInfo.market, state.tf, 500);
         if (live && live.bars.length) {
           state.bars = live.bars;
@@ -1733,7 +1799,7 @@
 
     window.addEventListener('iwsm:live-api-changed', e => {
       if (e && e.detail && e.detail.connected && state.mounted) {
-        if (state.symbolInfo.market !== 'crypto') {
+        if (state.symbolInfo.market !== 'crypto' && state.feedMode !== 'live-1s' && state.feedMode !== 'closed') {
           selectSymbol(state.symbol, state.symbolInfo.market);
         }
         refreshQuotes();
@@ -1755,6 +1821,17 @@
     if (!state.mounted) mount();
     else setTimeout(resizeCharts, 50);
   }
+
+  window.addEventListener('hashchange', () => {
+    const mHash = location.hash.match(/^#charts\/([A-Za-z0-9^.=_\-&]+)/i);
+    if (mHash) {
+      const targetSym = mHash[1].toUpperCase();
+      ensureMountedWhenVisible();
+      if (state.mounted && targetSym !== state.symbol) {
+        selectSymbol(targetSym);
+      }
+    }
+  });
 
   window.addEventListener('iwsm:lab-view-changed', e => {
     if (e && e.detail && e.detail.view === HOST_ID) {

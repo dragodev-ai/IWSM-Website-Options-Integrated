@@ -562,6 +562,9 @@ html[data-theme="dark"] .ivc-notice.is-error {
   letter-spacing: 0.04em;
   cursor: pointer;
 }
+[data-theme="dark"] .ivc-btn-close {
+  color: #06211c;
+}
 
 @media (max-width: 768px) {
   .ivc-body {

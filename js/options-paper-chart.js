@@ -157,10 +157,10 @@
       '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc((options.symbol || '') + ' payoff chart') + '">' +
       sigmaSvg +
       ticks.map(v => '<path class="pp-grid" d="M' + LEFT + ',' + g.y(v).toFixed(1) + 'H' + (W - RIGHT) + '"/><text class="pp-axis" x="' + (LEFT - 10) + '" y="' + (g.y(v) + 4).toFixed(1) + '" text-anchor="end">' + compact(v) + '</text>').join('') +
-      xticks.map(v => '<text class="pp-axis" x="' + g.x(v).toFixed(1) + '" y="' + (H - BOTTOM + 18) + '" text-anchor="middle">' + Math.round(v).toLocaleString('en-IN') + '</text>').join('') +
+      xticks.map(v => '<text class="pp-axis" x="' + g.x(v).toFixed(1) + '" y="' + (H - BOTTOM + 18) + '" text-anchor="middle">' + (spot < 100 ? v.toFixed(2) : Math.round(v).toLocaleString('en-IN')) + '</text>').join('') +
       '<path class="pp-gain" d="' + fills.gain + '"/><path class="pp-loss" d="' + fills.loss + '"/><path class="pp-zero" d="M' + LEFT + ',' + g.y(0).toFixed(1) + 'H' + (W - RIGHT) + '"/>' +
       (spotX !== null && spotX >= LEFT && spotX <= W - RIGHT
-        ? '<path class="pp-spot" d="M' + spotX.toFixed(1) + ',' + TOP + 'V' + (H - BOTTOM) + '"/><text class="pp-spot-label" x="' + spotX.toFixed(1) + '" y="' + (TOP - 8) + '" text-anchor="middle">' + (Number.isInteger(spot) ? spot : spot.toFixed(1)) + '</text>'
+        ? '<path class="pp-spot" d="M' + spotX.toFixed(1) + ',' + TOP + 'V' + (H - BOTTOM) + '"/><text class="pp-spot-label" x="' + spotX.toFixed(1) + '" y="' + (TOP - 8) + '" text-anchor="middle">' + (Number.isInteger(spot) ? spot : spot.toFixed(spot < 100 ? 2 : 1)) + '</text>'
         : '') +
       '<path class="pp-current" d="' + g.path('current') + '"/>' +
       (strokes.gain ? '<path class="pp-expiry-gain" d="' + strokes.gain + '"/>' : '') +

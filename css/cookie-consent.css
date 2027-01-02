@@ -21,7 +21,8 @@
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
-[data-theme="dark"] .iwsm-cookie-banner {
+[data-theme="dark"] .iwsm-cookie-banner,
+:root:not([data-theme="light"]) :is(body.iwsm-home, body.iwsm-reviews) .iwsm-cookie-banner {
   background: #0f172a;
   color: #f1f5f9;
   border-color: #334155;
@@ -50,7 +51,8 @@
   text-decoration: underline;
 }
 
-[data-theme="dark"] .iwsm-cookie-copy a {
+[data-theme="dark"] .iwsm-cookie-copy a,
+:root:not([data-theme="light"]) :is(body.iwsm-home, body.iwsm-reviews) .iwsm-cookie-copy a {
   color: #93c5fd;
 }
 
@@ -73,7 +75,8 @@
   transition: background 0.15s, border-color 0.15s;
 }
 
-[data-theme="dark"] .iwsm-cookie-btn {
+[data-theme="dark"] .iwsm-cookie-btn,
+:root:not([data-theme="light"]) :is(body.iwsm-home, body.iwsm-reviews) .iwsm-cookie-btn {
   color: #f8fafc;
   border-color: #475569;
 }

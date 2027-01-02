@@ -1,9 +1,9 @@
 /* Responsive controls shared by the home page, reviews and Strategy Lab. */
 @media (max-width: 900px), (pointer: coarse) {
-  #options-simulator :is(button, select, input:not([type="checkbox"], [type="radio"])) {
+  #options-simulator :is(button, select, input:not([type="checkbox"], [type="radio"])):not(.opstra-cal-popover button) {
     min-height: 44px !important;
   }
-  #options-simulator button { min-width: 44px; font-size: 13px !important; }
+  #options-simulator button:not(.opstra-cal-popover button) { min-width: 44px; font-size: 13px !important; }
   #options-simulator .opstra-playback-group {
     max-width: 100%;
     gap: 8px;

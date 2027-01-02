@@ -37,6 +37,7 @@
   --tv-ink: #edf2f9;
   --tv-muted: #93a4bc;
   --tv-accent: #2563eb;
+  --tv-accent-ink: #93c5fd;
   --tv-accent-soft: rgba(59, 130, 246, 0.2);
   --tv-up: #34d399;
   --tv-dn: #f87171;
@@ -102,7 +103,7 @@
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--tv-accent-soft);
-  color: var(--tv-accent);
+  color: var(--tv-accent-ink, var(--tv-accent));
 }
 
 .tvc-tf-group,
@@ -531,8 +532,8 @@
 }
 
 .tvc-rtab.is-active {
-  color: var(--tv-accent);
-  border-bottom-color: var(--tv-accent);
+  color: var(--tv-accent-ink, var(--tv-accent));
+  border-bottom-color: var(--tv-accent-ink, var(--tv-accent));
 }
 
 .tvc-rpane {

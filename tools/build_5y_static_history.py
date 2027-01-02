@@ -39,8 +39,8 @@ ARCHIVE_ROOT = MARKET_DATA / "nse-derivatives"
 PARQUET_ROOT = MARKET_DATA / "processed" / "options_1min"
 OUT_ROOT = ROOT / "assets" / "market-cache" / "history-5y"
 
-INDEX_SYMBOLS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]
-STOCK_SYMBOLS = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "ICICIBANK", "SBIN", "BAJFINANCE", "AXISBANK"]
+INDEX_SYMBOLS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50"]
+STOCK_SYMBOLS = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "ICICIBANK", "SBIN", "BAJFINANCE", "AXISBANK", "LT", "IDEA"]
 NSE_TARGETS = set(INDEX_SYMBOLS + STOCK_SYMBOLS)
 START_CUTOFF = "2021-10-01"
 
@@ -115,12 +115,12 @@ def _extract_nse_zip(entry: dict) -> tuple[str, dict[str, dict]]:
 
             slot = by_sym.get(sym)
             if slot is None:
-                slot = {"spot": None, "lot": None, "ois": [], "fut_lots": [], "rows": []}
+                slot = {"spot": None, "lot": None, "lot_by_exp": {}, "ois": [], "fut_lots": [], "rows": []}
                 by_sym[sym] = slot
             if spot and spot > 0 and slot["spot"] is None:
                 slot["spot"] = round(spot, 2)
-            if lot and lot > 0 and float(lot).is_integer() and slot["lot"] is None:
-                slot["lot"] = int(lot)
+            if lot and lot > 0 and float(lot).is_integer():
+                slot["lot_by_exp"].setdefault(exp, int(lot))
             if not modern:
                 if oi is not None and oi > 0 and float(oi).is_integer():
                     slot["ois"].append(int(oi))
@@ -132,8 +132,11 @@ def _extract_nse_zip(entry: dict) -> tuple[str, dict[str, dict]]:
                             slot["fut_lots"].append(est)
             slot["rows"].append((exp, typ, strike, close, int(oi) if oi and oi > 0 else 0, int(vol) if vol and vol > 0 else 0))
 
-    # Infer exact historical lot sizes for pre-UDiFF days
+    # Infer exact historical lot sizes for pre-UDiFF days; for modern UDiFF use earliest active expiry's lot consistently
     for sym, slot in by_sym.items():
+        if slot["lot_by_exp"]:
+            earliest_exp = min(slot["lot_by_exp"])
+            slot["lot"] = slot["lot_by_exp"][earliest_exp]
         if not slot["lot"]:
             g_oi = math.gcd(*slot["ois"]) if slot["ois"] else 0
             inferred = None
@@ -158,7 +161,7 @@ def _extract_nse_zip(entry: dict) -> tuple[str, dict[str, dict]]:
 def _prune_day_rows(sym: str, dt: str, rows: list, ref_spot: float) -> list:
     """Keep all front 3 active expiries (+ front FUT) and ±10 strikes (indices) / ±6 strikes (stocks) around ATM."""
     is_idx = sym in INDEX_SYMBOLS or sym == "SENSEX"
-    max_exps = 3 if is_idx else 2
+    max_exps = 3
     half_w = 10 if is_idx else 6
 
     opt_exps = sorted({r[0] for r in rows if r[1] != "FUT" and r[0] >= dt})

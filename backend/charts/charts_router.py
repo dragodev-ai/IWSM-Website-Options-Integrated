@@ -17,7 +17,7 @@ import logging
 import math
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -193,6 +193,8 @@ SYMBOL_ALIASES: dict[str, str] = {
     "NIFTY_50": "NIFTY",
     "NIFTYBANK": "BANKNIFTY",
     "NIFTY BANK": "BANKNIFTY",
+    "TATAMOTORS": "TMPV",
+    "ZOMATO": "ETERNAL",
     "BTC": "BTCUSDT",
     "ETH": "ETHUSDT",
     "SOL": "SOLUSDT",
@@ -411,18 +413,25 @@ def _load_extra_india_symbols(root: Path) -> list[dict[str, str]]:
     try:
         if inst_path.is_file():
             raw = json.loads(inst_path.read_text(encoding="utf-8"))
-            groups = raw.get("nse_fo") or raw.get("NSE") or raw.get("underlyings") or []
+            groups = raw.get("instruments") or raw.get("nse_fo") or raw.get("NSE") or raw.get("underlyings") or []
             if isinstance(groups, dict):
                 groups = list(groups.keys())
             for item in groups:
-                sym = (item.get("symbol") if isinstance(item, dict) else str(item)).strip().upper()
-                name = (item.get("name") if isinstance(item, dict) else "") or f"{sym} (NSE F&O)"
+                if isinstance(item, dict):
+                    exch = str(item.get("exchange") or "nse_fo").strip().lower()
+                    if exch not in ("nse_fo", "nse"):
+                        continue
+                    sym = str(item.get("symbol") or "").strip().upper()
+                    name = str(item.get("name") or item.get("underlying") or "").strip() or f"{sym} (NSE F&O)"
+                else:
+                    sym = str(item).strip().upper()
+                    name = f"{sym} (NSE F&O)"
                 if not sym or sym in seen or not SYMBOL_RE.fullmatch(sym):
                     continue
                 seen.add(sym)
                 extras.append({
                     "symbol": sym,
-                    "name": str(name).strip(),
+                    "name": name,
                     "market": "india",
                     "exchange": "NSE",
                     "currency": "INR",
@@ -577,6 +586,9 @@ class ChartsDataService:
                 )
                 chg = round(reg_price - prev_close, 6) if prev_close is not None else 0.0
                 pct = round((chg / prev_close) * 100.0, 3) if prev_close else 0.0
+                now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+                ind_open = now_ist.weekday() < 5 and ('09:15' <= now_ist.strftime('%H:%M') <= '15:30')
+                is_live_flag = ind_open if info["market"] == "india" else (info["market"] == "crypto" or now_ist.weekday() < 5)
                 return {
                     "symbol": info["symbol"],
                     "name": str(meta.get("longName") or meta.get("shortName") or info["name"]),
@@ -585,7 +597,7 @@ class ChartsDataService:
                     "currency": str(meta.get("currency") or info["currency"]),
                     "timeframe": tf,
                     "source": "Yahoo Finance Real-Time/Intraday",
-                    "isLive": True,
+                    "isLive": is_live_flag,
                     "updatedAt": datetime.now(timezone.utc).isoformat(),
                     "quote": {
                         "price": round(reg_price, 6),
@@ -602,7 +614,8 @@ class ChartsDataService:
             except Exception as exc:
                 last_err = str(exc) or type(exc).__name__
                 continue
-        raise HTTPException(502, f"Unable to fetch market candles for {info['symbol']} ({last_err})")
+        status_code = 404 if '404' in last_err or 'not found' in last_err.lower() else 502
+        raise HTTPException(status_code, f"Unable to fetch market candles for {info['symbol']} ({last_err})")
 
     async def get_candles(
         self,

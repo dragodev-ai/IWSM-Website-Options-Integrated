@@ -607,9 +607,10 @@ class Parquet1MinStore:
                     if f_df.height > 0:
                         fut_exps = sorted(d for d in f_df["expiry"].unique().to_list() if d is not None)
                         same_month = [d for d in fut_exps if d.strftime("%Y-%m") == exp_iso[:7]]
-                        chosen_fut_exp = same_month[0] if same_month else fut_exps[0]
-                        f_df = f_df.filter(pl.col("expiry") == chosen_fut_exp).sort("stamp")
-                        f_exp_iso = chosen_fut_exp.isoformat()
+                        near_fut = [d for d in fut_exps if 0 <= (d - d_exp).days <= 35]
+                        chosen_fut_exp = same_month[0] if same_month else (near_fut[0] if near_fut else None)
+                        f_df = f_df.filter(pl.col("expiry") == chosen_fut_exp).sort("stamp") if chosen_fut_exp is not None else f_df.head(0)
+                        f_exp_iso = chosen_fut_exp.isoformat() if chosen_fut_exp is not None else ""
                         f_cols = f_df.to_dict(as_series=False)
                         seen_fut_stamps: set[str] = set()
                         for j in range(f_df.height):
